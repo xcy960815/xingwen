@@ -24,14 +24,14 @@
 
 ## Rule & Context Index (`.agents/`)
 
-| Document                                                           | Scope                                                                                              | Read When                                       |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| [architecture.md](./.agents/architecture.md)                       | Directory map, state/IPC data flow, theme CSS pipeline, test layout                                | Onboarding or modifying cross-module flows      |
-| [code-discipline.md](./.agents/rules/code-discipline.md)           | Code discipline, typing boundaries, error handling, clean-room rules                               | Before any code or refactor change              |
-| [ui-and-styling.md](./.agents/rules/ui-and-styling.md)             | Radix UI primitives, Tailwind v4 canonical classes, 6-theme tokens, i18n, focus/overlay rules      | Touching components, modals, menus, or CSS      |
-| [editor-and-markdown.md](./.agents/rules/editor-and-markdown.md)   | ProseMirror, CodeMirror 6, Markdown round-trip invariants, search scroll, NodeViews                | Touching `src/editor/` or `src/markdown/`       |
-| [tauri-and-rust.md](./.agents/rules/tauri-and-rust.md)             | Tauri IPC boundary (`fsBridge.ts` ↔ `src-tauri/src/`), commands, menu, WebDAV, updater             | Touching Rust backend or Tauri IPC/capabilities |
-| [workflow-and-release.md](./.agents/rules/workflow-and-release.md) | Verification gate, LF/Prettier, Husky/Conventional Commits, CI release, local macOS install safety | Committing, releasing, or editing CI/tooling    |
+| Document                                                           | Scope                                                                                                                | Read When                                       |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| [architecture.md](./.agents/architecture.md)                       | Directory map, state/IPC data flow, theme CSS pipeline, test layout                                                  | Onboarding or modifying cross-module flows      |
+| [code-discipline.md](./.agents/rules/code-discipline.md)           | Code discipline, typing boundaries, error handling, clean-room rules                                                 | Before any code or refactor change              |
+| [ui-and-styling.md](./.agents/rules/ui-and-styling.md)             | Radix UI primitives, Tailwind v4 canonical classes, 6-theme tokens, i18n, focus/overlay rules                        | Touching components, modals, menus, or CSS      |
+| [editor-and-markdown.md](./.agents/rules/editor-and-markdown.md)   | ProseMirror, CodeMirror 6, Markdown round-trip invariants, search scroll, NodeViews                                  | Touching `src/editor/` or `src/markdown/`       |
+| [tauri-and-rust.md](./.agents/rules/tauri-and-rust.md)             | Tauri IPC boundary (`fsBridge.ts` ↔ `src-tauri/src/`), commands, menu, WebDAV, updater                               | Touching Rust backend or Tauri IPC/capabilities |
+| [workflow-and-release.md](./.agents/rules/workflow-and-release.md) | Verification gate, LF/Prettier, Husky/Conventional Commits, CI release, macOS CI signing, local macOS install safety | Committing, releasing, or editing CI/tooling    |
 
 ## Quick Verification Commands
 
