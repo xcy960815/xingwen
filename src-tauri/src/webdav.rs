@@ -1,5 +1,5 @@
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use quick_xml::escape::unescape;
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use reqwest::Method;
@@ -193,11 +193,11 @@ fn text_field(name: &str) -> Option<TextField> {
 }
 
 fn rel_from_href(href: &str, base_dir_path: &str) -> Option<String> {
-    let decoded = percent_decode_str(href.trim()).decode_utf8_lossy();
-    let end = decoded.find(['?', '#']).unwrap_or(decoded.len());
-    let cut = &decoded[..end];
+    let trimmed = href.trim();
+    let end = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    let cut = &trimmed[..end];
     let absolute = cut.contains("://") || cut.starts_with('/');
-    let path = if let Some(index) = cut.find("://") {
+    let raw_path = if let Some(index) = cut.find("://") {
         let rest = &cut[index + 3..];
         match rest.find('/') {
             Some(slash) => &rest[slash..],
@@ -206,7 +206,8 @@ fn rel_from_href(href: &str, base_dir_path: &str) -> Option<String> {
     } else {
         cut
     };
-    let norm_path = normalized_segments(path).join("/");
+    let decoded = percent_decode_str(raw_path).decode_utf8_lossy();
+    let norm_path = normalized_segments(&decoded).join("/");
     let base_decoded = percent_decode_str(base_dir_path.trim()).decode_utf8_lossy();
     let norm_base = normalized_segments(&base_decoded).join("/");
     let rel = if absolute {
@@ -270,9 +271,23 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
             }
             Ok(Event::Text(event)) => {
                 if field.is_some() {
-                    let raw = event.xml10_content();
-                    let decoded = unescape(&raw).map_err(|err| err.to_string())?;
-                    text.push_str(&decoded);
+                    text.push_str(&event.xml10_content());
+                }
+            }
+            Ok(Event::GeneralRef(event)) => {
+                if field.is_some() {
+                    if let Some(ch) = event.resolve_char_ref().map_err(|err| err.to_string())? {
+                        text.push(ch);
+                    } else {
+                        let name = event.xml10_content();
+                        if let Some(resolved) = resolve_predefined_entity(&name) {
+                            text.push_str(resolved);
+                        } else {
+                            text.push('&');
+                            text.push_str(&name);
+                            text.push(';');
+                        }
+                    }
                 }
             }
             Ok(Event::CData(event)) => {
@@ -311,7 +326,7 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
                     }
                 } else if name.eq_ignore_ascii_case("propstat") {
                     if let (Some(current), Some(prop)) = (response.as_mut(), propstat.take()) {
-                        if prop.status.contains(" 200 ") {
+                        if prop.status.split_whitespace().nth(1) == Some("200") {
                             if !prop.etag.is_empty() {
                                 current.etag = prop.etag;
                             }
@@ -1040,6 +1055,54 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].path, "plain.md");
         assert_eq!(parsed[0].etag, "\"plain\"");
+    }
+
+    #[test]
+    fn parse_propfind_xml_decodes_entities_and_special_href_chars() {
+        let dav = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/Typora/alp&amp;%E5%8A%A0%E7%8F%AD.md</D:href>
+    <D:propstat>
+      <D:prop><D:getetag>&#34;18ee1dbaa2311a55ed9&#34;</D:getetag></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/Typora/it&#39;s%20%231%3F.md</D:href>
+    <D:propstat>
+      <D:prop><D:getetag>&quot;etag-2&quot;</D:getetag></D:prop>
+      <D:status>HTTP/2 200</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+        let parsed = parse_propfind_xml(dav, "/Typora").unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                RemoteEntry {
+                    path: "alp&加班.md".to_string(),
+                    is_dir: false,
+                    etag: "\"18ee1dbaa2311a55ed9\"".to_string(),
+                    last_modified: String::new(),
+                },
+                RemoteEntry {
+                    path: "it's #1?.md".to_string(),
+                    is_dir: false,
+                    etag: "\"etag-2\"".to_string(),
+                    last_modified: String::new(),
+                },
+            ]
+        );
+        let base = parse_http_url("http://xuchongyu.dns.army:6086").unwrap();
+        assert_eq!(
+            remote_file_url(&base, "/Typora", &parsed[0].path).path(),
+            "/Typora/alp%26%E5%8A%A0%E7%8F%AD.md"
+        );
+        assert_eq!(
+            remote_file_url(&base, "/Typora", &parsed[1].path).path(),
+            "/Typora/it%27s%20%231%3F.md"
+        );
     }
 
     #[test]
