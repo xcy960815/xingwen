@@ -83,7 +83,6 @@ export interface WebDavSyncSummary {
   uploaded: number;
   downloaded: number;
   deletedRemote: number;
-  deletedLocal: number;
   conflicts: string[];
 }
 

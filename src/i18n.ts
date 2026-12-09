@@ -208,8 +208,7 @@ const zhCN = {
   webdavSyncing: '同步中…',
   webdavLastSummary: '最近同步',
   webdavSummary: (summary: WebDavSyncSummary) =>
-    `上传 ${summary.uploaded}，下载 ${summary.downloaded}，` +
-    `删除远端 ${summary.deletedRemote}，删除本地 ${summary.deletedLocal}`,
+    `上传 ${summary.uploaded}，下载 ${summary.downloaded}，删除远端 ${summary.deletedRemote}`,
   webdavConflicts: (paths: string[]) =>
     `冲突 ${paths.length} 个，已保留本地并写入副本：${paths.join('、')}`,
   webdavOpenFolderFirst: '请先打开文件夹后再同步',
@@ -412,8 +411,7 @@ const en: Messages = {
   webdavSyncing: 'Syncing…',
   webdavLastSummary: 'Last sync',
   webdavSummary: (summary: WebDavSyncSummary) =>
-    `Uploaded ${summary.uploaded}, downloaded ${summary.downloaded}, ` +
-    `deleted remote ${summary.deletedRemote}, deleted local ${summary.deletedLocal}`,
+    `Uploaded ${summary.uploaded}, downloaded ${summary.downloaded}, deleted remote ${summary.deletedRemote}`,
   webdavConflicts: (paths: string[]) =>
     `Conflicts (${paths.length}), kept local copies: ${paths.join(', ')}`,
   webdavOpenFolderFirst: 'Open a folder before syncing',

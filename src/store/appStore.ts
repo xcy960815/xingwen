@@ -956,7 +956,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         webdavLastSummary: summary,
       });
       const changed =
-        summary.uploaded + summary.downloaded + summary.deletedRemote + summary.deletedLocal > 0 ||
+        summary.uploaded + summary.downloaded + summary.deletedRemote > 0 ||
         summary.conflicts.length > 0;
       if (!silent || changed) {
         get().showToast(

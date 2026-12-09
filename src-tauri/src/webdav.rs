@@ -47,7 +47,6 @@ pub struct WebDavSyncSummary {
     pub uploaded: usize,
     pub downloaded: usize,
     pub deleted_remote: usize,
-    pub deleted_local: usize,
     pub conflicts: Vec<String>,
 }
 
@@ -73,7 +72,6 @@ enum SyncAction {
     Upload,
     Download,
     DeleteRemote,
-    DeleteLocal,
     ConflictOrMerge,
 }
 
@@ -192,7 +190,13 @@ fn text_field(name: &str) -> Option<TextField> {
     }
 }
 
-fn rel_from_href(href: &str, base_dir_path: &str) -> Option<String> {
+enum HrefMatch {
+    Outside,
+    Ignored,
+    Entry(String),
+}
+
+fn rel_from_href(href: &str, base_dir_path: &str) -> HrefMatch {
     let trimmed = href.trim();
     let end = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
     let cut = &trimmed[..end];
@@ -214,21 +218,21 @@ fn rel_from_href(href: &str, base_dir_path: &str) -> Option<String> {
         if norm_base.is_empty() {
             norm_path
         } else if norm_path == norm_base {
-            String::new()
+            return HrefMatch::Ignored;
+        } else if let Some(stripped) = norm_path.strip_prefix(&format!("{norm_base}/")) {
+            stripped.to_string()
         } else {
-            norm_path
-                .strip_prefix(&format!("{norm_base}/"))?
-                .to_string()
+            return HrefMatch::Outside;
         }
     } else if norm_path.is_empty() || norm_path == norm_base {
-        String::new()
+        return HrefMatch::Ignored;
     } else {
         norm_path
     };
     if rel.is_empty() || rel.split('/').any(|segment| segment.starts_with('.')) {
-        None
+        HrefMatch::Ignored
     } else {
-        Some(rel)
+        HrefMatch::Entry(rel)
     }
 }
 
@@ -240,12 +244,17 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
     let mut propstat: Option<PropAcc> = None;
     let mut field: Option<TextField> = None;
     let mut text = String::new();
+    let mut saw_multistatus = false;
+    let mut response_count = 0usize;
+    let mut matched_base = false;
     loop {
         match reader.read_event() {
             Ok(Event::Start(event)) => {
                 let local = event.local_name();
                 let name = local.as_ref();
-                if name.eq_ignore_ascii_case("response") {
+                if name.eq_ignore_ascii_case("multistatus") {
+                    saw_multistatus = true;
+                } else if name.eq_ignore_ascii_case("response") {
                     response = Some(ResponseAcc::default());
                     propstat = None;
                     field = None;
@@ -263,7 +272,10 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
             }
             Ok(Event::Empty(event)) => {
                 let local = event.local_name();
-                if local.as_ref().eq_ignore_ascii_case("collection") {
+                let name = local.as_ref();
+                if name.eq_ignore_ascii_case("multistatus") {
+                    saw_multistatus = true;
+                } else if name.eq_ignore_ascii_case("collection") {
                     if let Some(prop) = propstat.as_mut() {
                         prop.is_dir = true;
                     }
@@ -340,13 +352,21 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
                     }
                 } else if name.eq_ignore_ascii_case("response") {
                     if let Some(current) = response.take() {
-                        if let Some(path) = rel_from_href(&current.href, base_dir_path) {
-                            entries.push(RemoteEntry {
-                                path,
-                                is_dir: current.is_dir,
-                                etag: current.etag,
-                                last_modified: current.last_modified,
-                            });
+                        response_count += 1;
+                        match rel_from_href(&current.href, base_dir_path) {
+                            HrefMatch::Outside => {}
+                            HrefMatch::Ignored => {
+                                matched_base = true;
+                            }
+                            HrefMatch::Entry(path) => {
+                                matched_base = true;
+                                entries.push(RemoteEntry {
+                                    path,
+                                    is_dir: current.is_dir,
+                                    etag: current.etag,
+                                    last_modified: current.last_modified,
+                                });
+                            }
                         }
                     }
                     propstat = None;
@@ -357,6 +377,12 @@ pub fn parse_propfind_xml(xml: &str, base_dir_path: &str) -> Result<Vec<RemoteEn
             Err(err) => return Err(err.to_string()),
             _ => {}
         }
+    }
+    if !saw_multistatus {
+        return Err("invalid WebDAV PROPFIND response".to_string());
+    }
+    if response_count > 0 && !matched_base {
+        return Err(format!("WebDAV PROPFIND paths did not match {base_dir_path}"));
     }
     Ok(entries)
 }
@@ -375,13 +401,7 @@ fn decide_sync_action(
     prev: Option<&ManifestEntry>,
 ) -> SyncAction {
     match (local_sha, remote) {
-        (Some(sha), None) => {
-            if prev.is_some_and(|entry| entry.local_sha256 == sha) {
-                SyncAction::DeleteLocal
-            } else {
-                SyncAction::Upload
-            }
-        }
+        (Some(_), None) => SyncAction::Upload,
         (None, Some(remote_fp)) => {
             if prev.is_some_and(|entry| remote_same(remote_fp, entry)) {
                 SyncAction::DeleteRemote
@@ -546,7 +566,7 @@ async fn propfind(
     config: &WebDavConfig,
     url: &Url,
     depth: &str,
-) -> Result<(u16, String), String> {
+) -> Result<(u16, Url, String), String> {
     let method = Method::from_bytes(b"PROPFIND").map_err(|err| err.to_string())?;
     let response = client
         .request(method, url.as_str())
@@ -558,8 +578,9 @@ async fn propfind(
         .await
         .map_err(|err| err.to_string())?;
     let status = response.status().as_u16();
+    let final_url = response.url().clone();
     let body = response.text().await.map_err(|err| err.to_string())?;
-    Ok((status, body))
+    Ok((status, final_url, body))
 }
 
 async fn mkcol(client: &reqwest::Client, config: &WebDavConfig, url: &Url) -> Result<(), String> {
@@ -738,22 +759,26 @@ async fn list_remote(
     client: &reqwest::Client,
     config: &WebDavConfig,
     root_url: &Url,
+    allow_missing_root: bool,
     files: &mut BTreeMap<String, RemoteFile>,
 ) -> Result<(), String> {
     // 坚果云对 Depth: infinity 直接 403。
     let mut stack = vec![(root_url.clone(), String::new(), 1usize)];
     while let Some((dir_url, prefix, depth)) = stack.pop() {
-        let (status, xml) = propfind(client, config, &dir_url, "1").await?;
+        let (status, final_url, xml) = propfind(client, config, &dir_url, "1").await?;
         if status == 401 || status == 403 {
             return Err("WebDAV authentication failed".to_string());
         }
         if status == 404 {
-            continue;
+            if depth == 1 && allow_missing_root {
+                return Ok(());
+            }
+            return Err(format!("WebDAV remote path not found (404): {}", dir_url.path()));
         }
         if status != 207 && status != 200 {
             return Err(format!("PROPFIND {} failed ({status})", dir_url.path()));
         }
-        for entry in parse_propfind_xml(&xml, dir_url.path())? {
+        for entry in parse_propfind_xml(&xml, final_url.path())? {
             let rel = if prefix.is_empty() {
                 entry.path.clone()
             } else {
@@ -763,7 +788,7 @@ async fn list_remote(
                 let name = entry.path.rsplit('/').next().unwrap_or(entry.path.as_str());
                 if depth < MAX_DEPTH && !is_skipped_entry(name) {
                     stack.push((
-                        url_from_segments(&dir_url, &normalized_segments(&entry.path), true),
+                        url_from_segments(&final_url, &normalized_segments(&entry.path), true),
                         rel,
                         depth + 1,
                     ));
@@ -787,7 +812,7 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     let base = parse_http_url(&config.url)?;
     let client = build_client()?;
     let remote = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
-    let (status, _) = propfind(&client, &config, &remote, "0").await?;
+    let (status, _, _) = propfind(&client, &config, &remote, "0").await?;
     if status == 401 || status == 403 {
         return Err("WebDAV authentication failed".to_string());
     }
@@ -796,7 +821,7 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     }
     if status == 404 {
         let root = url_from_segments(&base, &[], true);
-        let (base_status, _) = propfind(&client, &config, &root, "0").await?;
+        let (base_status, _, _) = propfind(&client, &config, &root, "0").await?;
         if base_status == 401 || base_status == 403 {
             return Err("WebDAV authentication failed".to_string());
         }
@@ -817,18 +842,17 @@ pub async fn webdav_sync_folder(
     let base = parse_http_url(&config.url)?;
     let root = PathBuf::from(&local_root);
     let (files, oversized) = collect_local(&root)?;
+    let manifest_file = manifest_path(&app, &local_root, config.url.trim(), &config.remote_path)?;
+    let mut manifest = load_manifest(&manifest_file)?;
     let client = build_client()?;
     let remote_root = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
     let mut remote = BTreeMap::new();
-    list_remote(&client, &config, &remote_root, &mut remote).await?;
-    let manifest_file = manifest_path(&app, &local_root, config.url.trim(), &config.remote_path)?;
-    let mut manifest = load_manifest(&manifest_file)?;
+    list_remote(&client, &config, &remote_root, manifest.is_empty(), &mut remote).await?;
     manifest.retain(|path, _| files.contains_key(path) || remote.contains_key(path));
     let mut summary = WebDavSyncSummary {
         uploaded: 0,
         downloaded: 0,
         deleted_remote: 0,
-        deleted_local: 0,
         conflicts: Vec::new(),
     };
     let mut made = HashSet::new();
@@ -901,12 +925,6 @@ pub async fn webdav_sync_folder(
                     delete_remote(&client, &config, &file_url).await?;
                     manifest.remove(&key);
                     summary.deleted_remote += 1;
-                }
-                SyncAction::DeleteLocal => {
-                    let (path, _) = local_info.unwrap();
-                    fs::remove_file(&path).map_err(|err| err.to_string())?;
-                    manifest.remove(&key);
-                    summary.deleted_local += 1;
                 }
                 SyncAction::ConflictOrMerge => {
                     let (_, sha) = local_info.unwrap();
@@ -1106,11 +1124,51 @@ mod tests {
     }
 
     #[test]
+    fn parse_propfind_xml_rejects_invalid_and_mismatched_responses() {
+        assert!(parse_propfind_xml("<html><body>error</body></html>", "/Typora").is_err());
+        assert!(parse_propfind_xml("", "/Typora").is_err());
+
+        let mismatched = r#"<?xml version="1.0"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/other/a.md</D:href>
+    <D:propstat>
+      <D:prop><D:getetag>"1"</D:getetag></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+        assert!(parse_propfind_xml(mismatched, "/Typora").is_err());
+
+        let self_and_hidden = r#"<?xml version="1.0"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/Typora/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/Typora/.DS_Store</D:href>
+    <D:propstat>
+      <D:prop><D:getetag>"ds"</D:getetag></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+        assert_eq!(parse_propfind_xml(self_and_hidden, "/Typora").unwrap(), vec![]);
+
+        let empty_multistatus = r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"/>"#;
+        assert_eq!(parse_propfind_xml(empty_multistatus, "/Typora").unwrap(), vec![]);
+    }
+
+    #[test]
     fn decide_sync_action_branches() {
         let prev = entry("sha-old", "etag-old", "mod-old");
         assert_eq!(
             decide_sync_action(Some("sha-old"), None, Some(&prev)),
-            SyncAction::DeleteLocal
+            SyncAction::Upload
         );
         assert_eq!(
             decide_sync_action(Some("sha-new"), None, Some(&prev)),

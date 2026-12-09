@@ -199,6 +199,7 @@ pub fn search_workspace(
     let mut total = 0usize;
     let mut results = Vec::new();
     let walker = WalkDir::new(root)
+        .follow_links(true)
         .max_depth(MAX_TREE_DEPTH)
         .into_iter()
         .filter_entry(|entry| entry.depth() == 0 || !is_ignored(&entry.file_name().to_string_lossy()));
@@ -499,16 +500,19 @@ fn new_entry(path: &Path, is_dir: bool, children: Option<Vec<FileEntry>>) -> Fil
 fn read_tree(dir: &Path, depth: usize) -> Result<Vec<FileEntry>, String> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_ignored(&name) {
             continue;
         }
         let path = entry.path();
-        let metadata = entry.metadata().map_err(|e| e.to_string())?;
+        // Follow symlinks so cloud-sync symlink folders (e.g. Nutstore) resolve to their targets.
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
         if metadata.is_dir() {
             let children = if depth < MAX_TREE_DEPTH {
-                read_tree(&path, depth + 1)?
+                read_tree(&path, depth + 1).unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -670,6 +674,49 @@ mod tests {
         assert!(tree.iter().all(|e| e.name != "c.rs"));
         assert!(tree.iter().all(|e| e.name != ".secret.md"));
         assert!(list_directory_tree(dir.path().join("a.txt").to_string_lossy().into_owned()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_directory_tree_and_search_follow_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().unwrap();
+        let external = tempdir().unwrap();
+        let linked_dir_target = external.path().join("notes_target");
+        fs::create_dir_all(&linked_dir_target).unwrap();
+        write(&linked_dir_target, "linked.md", "hello symlink");
+        let linked_file_target = external.path().join("alias_target.md");
+        fs::write(&linked_file_target, "alias body").unwrap();
+
+        symlink(&linked_dir_target, workspace.path().join("linked_dir")).unwrap();
+        symlink(&linked_file_target, workspace.path().join("alias.md")).unwrap();
+        symlink(
+            external.path().join("missing.md"),
+            workspace.path().join("dangling.md"),
+        )
+        .unwrap();
+
+        let tree = list_directory_tree(workspace.path().to_string_lossy().into_owned()).unwrap();
+        assert_eq!(tree.len(), 2);
+        assert_eq!(tree[0].name, "linked_dir");
+        assert!(tree[0].is_dir);
+        let children = tree[0].children.as_ref().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].name, "linked.md");
+        assert_eq!(tree[1].name, "alias.md");
+        assert!(!tree[1].is_dir);
+
+        let results = search_workspace(
+            workspace.path().to_string_lossy().into_owned(),
+            "symlink".into(),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name, "linked.md");
     }
 
     #[test]
