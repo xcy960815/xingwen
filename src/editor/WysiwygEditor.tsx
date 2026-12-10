@@ -27,7 +27,7 @@ import { FloatingPopover } from './FloatingPopover';
 import { ImageNodeView } from './ImageNodeView';
 import { executeMenuAction, getActiveTableInfo, type ActiveTableInfo } from './commands';
 import { buildInputRules } from './inputRules';
-import { buildKeymap } from './keymap';
+import { buildKeymap, createImeGuardPlugin } from './keymap';
 import {
   clearFindInView,
   createEditorInteractionPlugin,
@@ -43,6 +43,7 @@ import { TableToolbar } from './TableToolbar';
 
 function createPlugins(focusMode: boolean): Plugin[] {
   return [
+    createImeGuardPlugin(),
     buildInputRules(),
     buildKeymap(),
     keymap(baseKeymap),

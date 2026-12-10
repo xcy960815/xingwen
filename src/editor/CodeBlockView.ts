@@ -80,7 +80,7 @@ export class CodeBlockView implements NodeView {
     this.langInput.placeholder = getMessages(useAppStore.getState().locale).codeLanguagePlaceholder;
     this.langInput.value = this.language;
     this.langInput.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       this.commitLanguage();
       this.cm.focus();

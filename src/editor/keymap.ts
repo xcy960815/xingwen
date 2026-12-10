@@ -8,12 +8,54 @@ import {
 import { redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
-import type { Command } from 'prosemirror-state';
-import type { Plugin } from 'prosemirror-state';
+import { Plugin, type Command } from 'prosemirror-state';
 import { addRowAfter, deleteRow, goToNextCell } from 'prosemirror-tables';
 import type { MenuAction } from '../types';
 import { markdownSchema } from '../markdown/schema';
 import { executeMenuAction } from './commands';
+
+const POST_COMPOSITION_ENTER_MS = 100;
+
+export function createImeGuardPlugin(): Plugin {
+  let composing = false;
+  let pendingPostCompositionKey = false;
+  let compositionEndedAt = 0;
+
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        compositionstart() {
+          composing = true;
+          pendingPostCompositionKey = false;
+          return false;
+        },
+        compositionend() {
+          composing = false;
+          pendingPostCompositionKey = true;
+          compositionEndedAt = Date.now();
+          return false;
+        },
+        blur() {
+          composing = false;
+          pendingPostCompositionKey = false;
+          return false;
+        },
+      },
+      handleKeyDown(view, event) {
+        // macOS WKWebView emits compositionend before the confirming Enter keydown (with isComposing === false),
+        // and prosemirror-view's dispatchKey only checks view.composing, so swallow that single trailing Enter.
+        const justEnded =
+          pendingPostCompositionKey && Date.now() - compositionEndedAt < POST_COMPOSITION_ENTER_MS;
+        pendingPostCompositionKey = false;
+        const inComposition = composing || event.isComposing || event.keyCode === 229 || justEnded;
+        if (!view.composing && !event.isComposing && event.keyCode !== 229) {
+          composing = false;
+        }
+        return event.key === 'Enter' && inComposition;
+      },
+    },
+  });
+}
 
 export function buildKeymap(): Plugin {
   const bind =
