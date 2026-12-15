@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FilePlus, Files, FolderOpen, List, ListTree, RefreshCw, Search } from 'lucide-react';
 import { getMessages } from '../i18n';
 import type { OutlineHeading } from '../types';
 import { useAppStore } from '../store/appStore';
 import { openPromptDialog } from './AppDialog';
 import { FileTree } from './FileTree';
+import { PopupMenu } from './PopupMenu';
 import { OutlinePanel } from './OutlinePanel';
 import { Select } from './ui/Select';
 import { WorkspaceSearch } from './WorkspaceSearch';
@@ -14,73 +15,33 @@ export function Sidebar({
 }: {
   onSelectHeading: (heading: OutlineHeading) => void;
 }) {
-  const {
-    sidebarOpen,
-    sidebarTab,
-    sidebarWidth,
-    folderPath,
-    fileViewMode,
-    fileSortBy,
-    fileSortOrder,
-    setSidebarTab,
-    setSidebarWidth,
-    openFolderDialog,
-    createWorkspaceFile,
-    refreshFolder,
-    setFileViewMode,
-    setFileSort,
-    locale,
-    webdav,
-    setWebdavModalOpen,
-    syncWebdav,
-  } = useAppStore();
+  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
+  const sidebarTab = useAppStore((state) => state.sidebarTab);
+  const sidebarWidth = useAppStore((state) => state.sidebarWidth);
+  const folderPath = useAppStore((state) => state.folderPath);
+  const fileViewMode = useAppStore((state) => state.fileViewMode);
+  const fileSortBy = useAppStore((state) => state.fileSortBy);
+  const fileSortOrder = useAppStore((state) => state.fileSortOrder);
+  const setSidebarTab = useAppStore((state) => state.setSidebarTab);
+  const setSidebarWidth = useAppStore((state) => state.setSidebarWidth);
+  const openFolderDialog = useAppStore((state) => state.openFolderDialog);
+  const createWorkspaceFile = useAppStore((state) => state.createWorkspaceFile);
+  const refreshFolder = useAppStore((state) => state.refreshFolder);
+  const setFileViewMode = useAppStore((state) => state.setFileViewMode);
+  const setFileSort = useAppStore((state) => state.setFileSort);
+  const locale = useAppStore((state) => state.locale);
   const m = getMessages(locale);
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!el || !menu) return;
-    const rect = el.getBoundingClientRect();
-    const x = Math.max(4, Math.min(menu.x, window.innerWidth - rect.width - 4));
-    const y = Math.max(4, Math.min(menu.y, window.innerHeight - rect.height - 4));
-    if (x !== menu.x || y !== menu.y) setMenu({ x, y });
-  }, [menu]);
-
   useEffect(() => {
     if (!sidebarOpen) setMenu(null);
   }, [sidebarOpen]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    const onPointer = (event: MouseEvent) => {
-      const root = menuRef.current;
-      if (root && event.target instanceof Node && root.contains(event.target)) return;
-      close();
-    };
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('scroll', close, true);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('scroll', close, true);
-    };
-  }, [menu]);
 
   if (!sidebarOpen) return null;
 
   const tabBtn = 'flex-1 flex items-center justify-center gap-1.25 py-1.25 px-2 rounded-md text-xs';
   const footerIconBtn =
     'inline-flex items-center justify-center size-6 rounded-[5px] text-muted hover:bg-hover hover:text-fg';
-  const contextItem =
-    'flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover';
-
   return (
     <>
       <aside
@@ -93,30 +54,23 @@ export function Sidebar({
         }}
       >
         <div className="flex gap-0.5 py-1.5 px-2 border-b border-border">
-          <button
-            type="button"
-            className={`${tabBtn} ${sidebarTab === 'files' ? 'bg-active-bg text-accent' : 'text-muted hover:bg-hover hover:text-fg'}`}
-            onClick={() => setSidebarTab('files')}
-          >
-            <Files size={14} />
-            {m.tabFiles}
-          </button>
-          <button
-            type="button"
-            className={`${tabBtn} ${sidebarTab === 'outline' ? 'bg-active-bg text-accent' : 'text-muted hover:bg-hover hover:text-fg'}`}
-            onClick={() => setSidebarTab('outline')}
-          >
-            <ListTree size={14} />
-            {m.tabOutline}
-          </button>
-          <button
-            type="button"
-            className={`${tabBtn} ${sidebarTab === 'search' ? 'bg-active-bg text-accent' : 'text-muted hover:bg-hover hover:text-fg'}`}
-            onClick={() => setSidebarTab('search')}
-          >
-            <Search size={14} />
-            {m.tabSearch}
-          </button>
+          {(
+            [
+              { tab: 'files', icon: Files, label: m.tabFiles },
+              { tab: 'outline', icon: ListTree, label: m.tabOutline },
+              { tab: 'search', icon: Search, label: m.tabSearch },
+            ] as const
+          ).map(({ tab, icon: Icon, label }) => (
+            <button
+              key={tab}
+              type="button"
+              className={`${tabBtn} ${sidebarTab === tab ? 'bg-active-bg text-accent' : 'text-muted hover:bg-hover hover:text-fg'}`}
+              onClick={() => setSidebarTab(tab)}
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          ))}
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto p-1.5">
           {sidebarTab === 'files' ? (
@@ -204,39 +158,7 @@ export function Sidebar({
           window.addEventListener('mouseup', onUp);
         }}
       />
-      {menu ? (
-        <div
-          ref={menuRef}
-          className="fixed z-80 min-w-47 p-1 bg-panel border border-border rounded-lg shadow-panel print:hidden"
-          style={{ left: menu.x, top: menu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          <button
-            type="button"
-            className={contextItem}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              setMenu(null);
-              setWebdavModalOpen(true);
-            }}
-          >
-            {m.webdavConfig}
-          </button>
-          {webdav.url.trim() !== '' ? (
-            <button
-              type="button"
-              className={contextItem}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                setMenu(null);
-                void syncWebdav();
-              }}
-            >
-              {m.webdavSyncNow}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {menu && <PopupMenu {...menu} close={() => setMenu(null)} />}
     </>
   );
 }

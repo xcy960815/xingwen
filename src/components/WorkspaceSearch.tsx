@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { SearchFlags, defaultSearchFlags } from './SearchFlags';
 import { getMessages } from '../i18n';
 import type { WorkspaceSearchResult } from '../types';
 import { useAppStore } from '../store/appStore';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 
 export function WorkspaceSearch() {
   const folderPath = useAppStore((state) => state.folderPath);
@@ -11,11 +12,8 @@ export function WorkspaceSearch() {
   const locale = useAppStore((state) => state.locale);
   const m = getMessages(locale);
   const [query, setQuery] = useState('');
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [wholeWord, setWholeWord] = useState(false);
-  const [useRegex, setUseRegex] = useState(false);
+  const [flags, setFlags] = useState(defaultSearchFlags);
   const [results, setResults] = useState<WorkspaceSearchResult[]>([]);
-  const optionBtn = 'py-0.75 px-1.75 border rounded-[5px] text-[11px]';
 
   useEffect(() => {
     if (folderPath === null || query === '') {
@@ -23,12 +21,10 @@ export function WorkspaceSearch() {
       return;
     }
     const timer = window.setTimeout(() => {
-      void fsBridge
-        .searchWorkspace(folderPath, query, caseSensitive, wholeWord, useRegex)
-        .then(setResults);
+      void fsBridge.searchWorkspace(folderPath, { query, ...flags }).then(setResults);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [folderPath, query, caseSensitive, wholeWord, useRegex]);
+  }, [folderPath, query, flags]);
 
   return (
     <div className="flex flex-col h-full p-2">
@@ -39,30 +35,7 @@ export function WorkspaceSearch() {
           className="flex-1 min-w-0 text-[13px] bg-panel border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button
-          type="button"
-          className={`${optionBtn}${caseSensitive ? ' text-accent border-accent bg-active-bg' : ' border-border text-muted'}`}
-          title={m.caseSensitive}
-          onClick={() => setCaseSensitive(!caseSensitive)}
-        >
-          Aa
-        </button>
-        <button
-          type="button"
-          className={`${optionBtn}${wholeWord ? ' text-accent border-accent bg-active-bg' : ' border-border text-muted'}`}
-          title={m.wholeWord}
-          onClick={() => setWholeWord(!wholeWord)}
-        >
-          W
-        </button>
-        <button
-          type="button"
-          className={`${optionBtn}${useRegex ? ' text-accent border-accent bg-active-bg' : ' border-border text-muted'}`}
-          title={m.regex}
-          onClick={() => setUseRegex(!useRegex)}
-        >
-          .*
-        </button>
+        <SearchFlags flags={flags} onChange={setFlags} />
       </div>
       {folderPath === null ? (
         <div className="py-6 px-3 text-xs text-muted text-center">{m.openFolderToSearch}</div>

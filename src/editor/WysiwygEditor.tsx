@@ -18,6 +18,7 @@ import { getMessages } from '../i18n';
 import { extractOutlineFromDoc } from '../markdown/outline';
 import { parseMarkdown } from '../markdown/parser';
 import { serializeMarkdown } from '../markdown/serializer';
+import { createDocumentSync } from './documentSync';
 import { computeDocumentStats } from '../markdown/stats';
 import { useAppStore } from '../store/appStore';
 import type { EditorHandle } from '../types';
@@ -85,8 +86,6 @@ export const WysiwygEditor = forwardRef<
     const mount = mountRef.current;
     if (!mount) return;
     let typewriterFrame = 0;
-    let syncTimer: ReturnType<typeof setTimeout> | undefined;
-    let dirtyDocPending = false;
     const view = new EditorView(mount, {
       state: EditorState.create({
         doc: parseMarkdown(useAppStore.getState().content),
@@ -119,15 +118,13 @@ export const WysiwygEditor = forwardRef<
         this.updateState(nextState);
         if (!tr.docChanged && !tr.selectionSet) return;
         setSelectionTick((tick) => tick + 1);
-        const { from, to } = nextState.selection;
-        const selectionText = from === to ? '' : nextState.doc.textBetween(from, to, '\n');
         if (tr.docChanged) {
-          useAppStore.getState().markDirty();
-          dirtyDocPending = true;
-          if (syncTimer !== undefined) clearTimeout(syncTimer);
-          syncTimer = setTimeout(flushSync, 150);
+          sync.schedule();
         } else {
-          useAppStore.getState().updateSelectionStats(selectionText);
+          const { from, to } = nextState.selection;
+          useAppStore
+            .getState()
+            .updateSelectionStats(from === to ? '' : nextState.doc.textBetween(from, to, '\n'));
         }
         setActiveTable((prev) => {
           const next = getActiveTableInfo(nextState);
@@ -146,13 +143,7 @@ export const WysiwygEditor = forwardRef<
         });
       },
     });
-    const flushSync = () => {
-      if (syncTimer !== undefined) {
-        clearTimeout(syncTimer);
-        syncTimer = undefined;
-      }
-      if (!dirtyDocPending) return;
-      dirtyDocPending = false;
+    const sync = createDocumentSync(() => {
       const { doc, selection } = view.state;
       const selectionText =
         selection.from === selection.to ? '' : doc.textBetween(selection.from, selection.to, '\n');
@@ -164,23 +155,13 @@ export const WysiwygEditor = forwardRef<
           extractOutlineFromDoc(doc),
           computeDocumentStats(md, selectionText),
         );
-    };
-    cancelPendingSyncRef.current = () => {
-      if (syncTimer !== undefined) {
-        clearTimeout(syncTimer);
-        syncTimer = undefined;
-      }
-      dirtyDocPending = false;
-    };
-    useAppStore.getState().registerEditorFlush(flushSync);
-    window.addEventListener('beforeunload', flushSync);
+    });
+    cancelPendingSyncRef.current = sync.cancel;
     viewRef.current = view;
     setViewState(view);
     setActiveTable(getActiveTableInfo(view.state));
     return () => {
-      window.removeEventListener('beforeunload', flushSync);
-      flushSync();
-      useAppStore.getState().registerEditorFlush(null);
+      sync.destroy();
       cancelPendingSyncRef.current = null;
       window.cancelAnimationFrame(typewriterFrame);
       view.destroy();

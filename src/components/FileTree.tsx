@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState, type MouseEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,6 +10,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import { flattenFiles } from '../services/files';
 import { getMessages } from '../i18n';
 import type { FileEntry, FileSortBy, Locale, SortOrder } from '../types';
 import { useAppStore } from '../store/appStore';
@@ -21,8 +22,8 @@ function formatArticleDate(ms: number, locale: Locale): string {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const dayMs = 86_400_000;
-  if (ms >= startOfToday) return locale === 'en' ? 'Today' : '今天';
-  if (ms >= startOfToday - dayMs) return locale === 'en' ? 'Yesterday' : '昨天';
+  if (ms >= startOfToday) return getMessages(locale).today;
+  if (ms >= startOfToday - dayMs) return getMessages(locale).yesterday;
   if (date.getFullYear() === now.getFullYear()) {
     return date.toLocaleDateString(locale === 'en' ? 'en-US' : 'zh-CN', {
       month: locale === 'en' ? 'short' : 'numeric',
@@ -56,19 +57,9 @@ function compareEntries(a: FileEntry, b: FileEntry, by: FileSortBy, order: SortO
 }
 
 function sortTreeLevel(entries: FileEntry[], by: FileSortBy, order: SortOrder): FileEntry[] {
-  return [
-    ...entries.filter((entry) => entry.isDir).sort((a, b) => compareEntries(a, b, by, order)),
-    ...entries.filter((entry) => !entry.isDir).sort((a, b) => compareEntries(a, b, by, order)),
-  ];
-}
-
-function flattenFiles(entries: FileEntry[]): FileEntry[] {
-  const files: FileEntry[] = [];
-  for (const entry of entries) {
-    if (entry.isDir) files.push(...flattenFiles(entry.children ?? []));
-    else files.push(entry);
-  }
-  return files;
+  return [...entries].sort(
+    (a, b) => Number(b.isDir) - Number(a.isDir) || compareEntries(a, b, by, order),
+  );
 }
 
 function ancestorDirs(filePath: string | null, folderPath: string | null): string[] {
@@ -86,25 +77,23 @@ function ancestorDirs(filePath: string | null, folderPath: string | null): strin
   return dirs;
 }
 
-export function FileTree() {
-  const {
-    folderPath,
-    fileTree,
-    filePath,
-    fileViewMode,
-    fileSortBy,
-    fileSortOrder,
-    recentFiles,
-    recentFolders,
-    openFile,
-    openFolder,
-    openFolderDialog,
-    createWorkspaceFile,
-    createWorkspaceDir,
-    renameWorkspacePath,
-    deleteWorkspacePath,
-    locale,
-  } = useAppStore();
+export const FileTree = memo(function FileTree() {
+  const folderPath = useAppStore((state) => state.folderPath);
+  const fileTree = useAppStore((state) => state.fileTree);
+  const filePath = useAppStore((state) => state.filePath);
+  const fileViewMode = useAppStore((state) => state.fileViewMode);
+  const fileSortBy = useAppStore((state) => state.fileSortBy);
+  const fileSortOrder = useAppStore((state) => state.fileSortOrder);
+  const recentFiles = useAppStore((state) => state.recentFiles);
+  const recentFolders = useAppStore((state) => state.recentFolders);
+  const openFile = useAppStore((state) => state.openFile);
+  const openFolder = useAppStore((state) => state.openFolder);
+  const openFolderDialog = useAppStore((state) => state.openFolderDialog);
+  const createWorkspaceFile = useAppStore((state) => state.createWorkspaceFile);
+  const createWorkspaceDir = useAppStore((state) => state.createWorkspaceDir);
+  const renameWorkspacePath = useAppStore((state) => state.renameWorkspacePath);
+  const deleteWorkspacePath = useAppStore((state) => state.deleteWorkspacePath);
+  const locale = useAppStore((state) => state.locale);
   const m = getMessages(locale);
   const [expanded, setExpanded] = useState(
     () =>
@@ -152,44 +141,38 @@ export function FileTree() {
         </button>
         {recentFolders.length > 0 || recentFiles.length > 0 ? (
           <div className="w-full mt-5.5 pt-3 border-t border-border text-left">
-            {recentFolders.length > 0 ? (
-              <div className="mt-2 mb-1 px-2 text-[11px] font-medium text-muted">
-                {m.recentFolders}
-              </div>
-            ) : null}
-            {recentFolders.map((path) => (
-              <button
-                key={path}
-                type="button"
-                className="flex items-center gap-1.75 w-full h-7 px-2 rounded-md text-[12.5px] text-left text-fg hover:bg-hover"
-                title={path}
-                onClick={() => void openFolder(path)}
-              >
-                <Folder size={13} className="shrink-0 text-muted" />
-                <span className="flex-1 min-w-0 truncate">
-                  {path.slice(path.lastIndexOf('/') + 1)}/
-                </span>
-              </button>
-            ))}
-            {recentFiles.length > 0 ? (
-              <div className="mt-2 mb-1 px-2 text-[11px] font-medium text-muted">
-                {m.recentFiles}
-              </div>
-            ) : null}
-            {recentFiles.map((path) => (
-              <button
-                key={path}
-                type="button"
-                className="flex items-center gap-1.75 w-full h-7 px-2 rounded-md text-[12.5px] text-left text-fg hover:bg-hover"
-                title={path}
-                onClick={() => void openFile(path)}
-              >
-                <File size={13} className="shrink-0 text-muted" />
-                <span className="flex-1 min-w-0 truncate">
-                  {path.slice(path.lastIndexOf('/') + 1)}
-                </span>
-              </button>
-            ))}
+            {[
+              {
+                paths: recentFolders,
+                label: m.recentFolders,
+                Icon: Folder,
+                open: openFolder,
+                suffix: '/',
+              },
+              { paths: recentFiles, label: m.recentFiles, Icon: File, open: openFile, suffix: '' },
+            ].map(
+              ({ paths, label, Icon, open, suffix }) =>
+                paths.length > 0 && (
+                  <Fragment key={label}>
+                    <div className="mt-2 mb-1 px-2 text-[11px] font-medium text-muted">{label}</div>
+                    {paths.map((path) => (
+                      <button
+                        key={path}
+                        type="button"
+                        className="flex items-center gap-1.75 w-full h-7 px-2 rounded-md text-[12.5px] text-left text-fg hover:bg-hover"
+                        title={path}
+                        onClick={() => void open(path)}
+                      >
+                        <Icon size={13} className="shrink-0 text-muted" />
+                        <span className="flex-1 min-w-0 truncate">
+                          {path.slice(path.lastIndexOf('/') + 1)}
+                          {suffix}
+                        </span>
+                      </button>
+                    ))}
+                  </Fragment>
+                ),
+            )}
           </div>
         ) : null}
       </div>
@@ -213,98 +196,96 @@ export function FileTree() {
     void renameWorkspacePath(path, name);
   };
 
-  const renderActions = (entry: FileEntry) => (
-    <span className="absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3.5 bg-[linear-gradient(90deg,transparent,var(--side-bar-bg-color)_30%)] text-muted group-data-active:bg-[linear-gradient(90deg,transparent,var(--active-file-bg-color)_30%)]">
-      {entry.isDir ? (
-        <>
-          <button
-            type="button"
-            className={rowIconBtn}
-            title={m.newFile}
-            onClick={(e) => {
-              e.stopPropagation();
-              void (async () => {
-                const name = (await openPromptDialog(m.promptFileName))?.trim();
-                if (!name) return;
-                void createWorkspaceFile(entry.path, name);
-              })();
-            }}
-          >
-            <FilePlus size={14} />
-          </button>
-          <button
-            type="button"
-            className={rowIconBtn}
-            title={m.newFolder}
-            onClick={(e) => {
-              e.stopPropagation();
-              void (async () => {
-                const name = (await openPromptDialog(m.promptFolderName))?.trim();
-                if (!name) return;
-                void createWorkspaceDir(entry.path, name);
-              })();
-            }}
-          >
-            <FolderPlus size={14} />
-          </button>
-        </>
-      ) : null}
-      <button
-        type="button"
-        className={rowIconBtn}
-        title={m.rename}
-        onClick={(e) => {
-          e.stopPropagation();
-          startRename(entry);
-        }}
-      >
-        <Pencil size={14} />
-      </button>
-      <button
-        type="button"
-        className={rowIconBtn}
-        title={m.delete}
-        onClick={(e) => {
-          e.stopPropagation();
-          void (async () => {
-            if (!(await openConfirmDialog(m.confirmDelete(entry.name)))) return;
-            void deleteWorkspacePath(entry.path);
-          })();
-        }}
-      >
-        <Trash2 size={14} />
-      </button>
-    </span>
+  const renderRename = (path: string) => (
+    <input
+      className={renameInput}
+      value={renameValue}
+      autoFocus
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setRenameValue(e.target.value)}
+      onBlur={() => setRenamingPath(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commitRename(path);
+        else if (e.key === 'Escape') setRenamingPath(null);
+      }}
+    />
   );
 
-  const renderRow = (entry: FileEntry, paddingLeft?: number) => {
+  const renderActions = (entry: FileEntry) => {
+    const list = fileViewMode === 'list';
+    const button = (title: string, Icon: typeof Pencil, action: () => void) => (
+      <button
+        type="button"
+        className={rowIconBtn}
+        title={title}
+        onClick={(e) => {
+          e.stopPropagation();
+          action();
+        }}
+      >
+        <Icon size={list ? 13 : 14} />
+      </button>
+    );
+    const create = async (prompt: string, createEntry: typeof createWorkspaceFile) => {
+      const name = (await openPromptDialog(prompt))?.trim();
+      if (name) void createEntry(entry.path, name);
+    };
+    return (
+      <span
+        className={
+          list
+            ? 'absolute top-2 right-2.5 hidden group-hover:flex items-center gap-0.5 py-0.5 px-1 rounded-[5px] bg-sidebar shadow-[0_1px_4px_rgba(0,0,0,0.08)] text-muted group-data-active:bg-active-bg'
+            : 'absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3.5 bg-[linear-gradient(90deg,transparent,var(--side-bar-bg-color)_30%)] text-muted group-data-active:bg-[linear-gradient(90deg,transparent,var(--active-file-bg-color)_30%)]'
+        }
+      >
+        {entry.isDir && (
+          <>
+            {button(m.newFile, FilePlus, () => create(m.promptFileName, createWorkspaceFile))}
+            {button(m.newFolder, FolderPlus, () => create(m.promptFolderName, createWorkspaceDir))}
+          </>
+        )}
+        {button(m.rename, Pencil, () => startRename(entry))}
+        {button(m.delete, Trash2, async () => {
+          if (await openConfirmDialog(m.confirmDelete(entry.name)))
+            void deleteWorkspacePath(entry.path);
+        })}
+      </span>
+    );
+  };
+
+  const rowEvents = (entry: FileEntry) => ({
+    onMouseDown(e: MouseEvent) {
+      if (e.button === 1) e.preventDefault();
+    },
+    onAuxClick(e: MouseEvent) {
+      if (e.button === 1 && renamingPath !== entry.path && !entry.isDir) {
+        void openFile(entry.path, { inNewTab: true });
+      }
+    },
+    onClick(e: MouseEvent) {
+      if (renamingPath === entry.path) return;
+      if (!entry.isDir) {
+        void openFile(entry.path, { inNewTab: e.metaKey || e.ctrlKey });
+        return;
+      }
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (next.has(entry.path)) next.delete(entry.path);
+        else next.add(entry.path);
+        return next;
+      });
+    },
+  });
+
+  const renderRow = (entry: FileEntry, paddingLeft: number) => {
     const renaming = renamingPath === entry.path;
     const active = filePath === entry.path;
     return (
       <div
         data-active={active || undefined}
         className="group relative flex items-center gap-1.75 w-full h-7 px-2 rounded-md text-[13px] leading-[1.35] text-fg text-left whitespace-nowrap overflow-hidden cursor-pointer hover:bg-hover data-active:bg-active-bg data-active:text-accent data-active:font-medium data-active:hover:bg-active-bg [&>svg]:shrink-0 [&>svg]:text-muted data-active:[&>svg]:text-accent"
-        style={paddingLeft === undefined ? undefined : { paddingLeft }}
-        onMouseDown={(e) => {
-          if (e.button === 1) e.preventDefault();
-        }}
-        onAuxClick={(e) => {
-          if (e.button !== 1 || renaming || entry.isDir) return;
-          void openFile(entry.path, { inNewTab: true });
-        }}
-        onClick={(e) => {
-          if (renaming) return;
-          if (entry.isDir) {
-            setExpanded((prev) => {
-              const next = new Set(prev);
-              if (next.has(entry.path)) next.delete(entry.path);
-              else next.add(entry.path);
-              return next;
-            });
-            return;
-          }
-          void openFile(entry.path, { inNewTab: e.metaKey || e.ctrlKey });
-        }}
+        style={{ paddingLeft }}
+        {...rowEvents(entry)}
       >
         {entry.isDir ? (
           expanded.has(entry.path) ? (
@@ -322,18 +303,7 @@ export function FileTree() {
           <File size={14} />
         )}
         {renaming ? (
-          <input
-            className={renameInput}
-            value={renameValue}
-            autoFocus
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setRenameValue(e.target.value)}
-            onBlur={() => setRenamingPath(null)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRename(entry.path);
-              else if (e.key === 'Escape') setRenamingPath(null);
-            }}
-          />
+          renderRename(entry.path)
         ) : (
           <>
             <span className="flex-1 min-w-0 truncate">{entry.name}</span>
@@ -371,34 +341,14 @@ export function FileTree() {
               key={entry.path}
               data-active={active || undefined}
               className="group relative pt-2.75 px-4 pb-3 border-b border-border cursor-pointer select-none hover:bg-hover data-active:bg-active-bg data-active:hover:bg-active-bg"
-              onMouseDown={(e) => {
-                if (e.button === 1) e.preventDefault();
-              }}
-              onAuxClick={(e) => {
-                if (e.button !== 1 || renaming) return;
-                void openFile(entry.path, { inNewTab: true });
-              }}
-              onClick={(e) => {
-                if (!renaming) void openFile(entry.path, { inNewTab: e.metaKey || e.ctrlKey });
-              }}
+              {...rowEvents(entry)}
             >
               <div className="flex items-center justify-between gap-2 mb-0.75 text-[11px] leading-[1.3] text-muted opacity-[0.78]">
                 <span className="min-w-0 truncate">{folder}</span>
                 <span className="shrink-0 tabular-nums">{date}</span>
               </div>
               {renaming ? (
-                <input
-                  className={renameInput}
-                  value={renameValue}
-                  autoFocus
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  onBlur={() => setRenamingPath(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename(entry.path);
-                    else if (e.key === 'Escape') setRenamingPath(null);
-                  }}
-                />
+                renderRename(entry.path)
               ) : (
                 <div className="text-[13.5px] font-semibold leading-[1.4] text-fg truncate mb-0.75">
                   <span>{stem}</span>
@@ -410,35 +360,7 @@ export function FileTree() {
                   {entry.excerpt}
                 </div>
               ) : null}
-              {!renaming ? (
-                <span className="absolute top-2 right-2.5 hidden group-hover:flex items-center gap-0.5 py-0.5 px-1 rounded-[5px] bg-sidebar shadow-[0_1px_4px_rgba(0,0,0,0.08)] text-muted group-data-active:bg-active-bg">
-                  <button
-                    type="button"
-                    className={rowIconBtn}
-                    title={m.rename}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startRename(entry);
-                    }}
-                  >
-                    <Pencil size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className={rowIconBtn}
-                    title={m.delete}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void (async () => {
-                        if (!(await openConfirmDialog(m.confirmDelete(entry.name)))) return;
-                        void deleteWorkspacePath(entry.path);
-                      })();
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </span>
-              ) : null}
+              {!renaming && renderActions(entry)}
             </div>
           );
         })}
@@ -447,4 +369,4 @@ export function FileTree() {
   }
 
   return <>{renderTree(fileTree, 0)}</>;
-}
+});

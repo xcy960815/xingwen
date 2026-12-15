@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AppDialog } from './components/AppDialog';
@@ -17,18 +16,10 @@ import { useFileWatcher } from './hooks/useFileWatcher';
 import { useWebdavScheduler } from './hooks/useWebdavScheduler';
 import { useMenuBridge } from './hooks/useMenuBridge';
 import { getMessages } from './i18n';
-import { fsBridge } from './services/fsBridge';
+import * as fsBridge from './services/fsBridge';
 import { useAppStore } from './store/appStore';
-import type { EditorHandle, ThemeName } from './types';
-
-const THEME_BG: Record<ThemeName, string> = {
-  github: '#ffffff',
-  night: '#282c34',
-  newsprint: '#f3f2ee',
-  gothic: '#fcfcfc',
-  pixyll: '#ffffff',
-  whitey: '#fafaf8',
-};
+import type { EditorHandle } from './types';
+import { themeColors } from './themes';
 
 export function App() {
   const theme = useAppStore((state) => state.theme);
@@ -80,7 +71,7 @@ export function App() {
     if (fsBridge.isTauri()) {
       const win = getCurrentWindow();
       void win.setTheme(theme === 'night' ? 'dark' : 'light');
-      void win.setBackgroundColor(THEME_BG[theme]);
+      void win.setBackgroundColor(themeColors[theme].bg);
     }
   }, [theme]);
 
@@ -94,10 +85,7 @@ export function App() {
   }, [fileName, isDirty]);
 
   useEffect(() => {
-    if (fsBridge.isTauri()) {
-      const { locale: initialLocale, recentFiles, recentFolders } = useAppStore.getState();
-      void invoke('sync_menu', { locale: initialLocale, recentFiles, recentFolders });
-    }
+    fsBridge.syncMenu(useAppStore.getState());
     if (!fsBridge.isTauri() || getCurrentWindow().label === 'main') {
       void useAppStore.getState().restoreSession();
     }

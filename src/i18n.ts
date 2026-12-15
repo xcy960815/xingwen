@@ -39,6 +39,8 @@ This is ==highlight== and <u>underline</u>.
 
 const zhCN = {
   untitled: '未命名',
+  today: '今天',
+  yesterday: '昨天',
   saved: '已保存',
   newTab: '新建标签页',
   closeTab: '关闭标签页',
@@ -88,12 +90,14 @@ const zhCN = {
   sourceCodeMode: '源代码模式',
   focusMode: '专注模式',
   typewriterMode: '打字机模式',
-  themeGithub: 'GitHub',
-  themeNight: '夜间',
-  themeNewsprint: '新闻纸',
-  themeGothic: '哥特',
-  themePixyll: 'Pixyll',
-  themeWhitey: 'Whitey',
+  themes: {
+    github: 'GitHub',
+    night: '夜间',
+    newsprint: '新闻纸',
+    gothic: '哥特',
+    pixyll: 'Pixyll',
+    whitey: 'Whitey',
+  },
   resetZoom: '重置缩放',
   wordCountBadge: (n: number) => `${n} 字`,
   words: '字数',
@@ -241,10 +245,12 @@ const zhCN = {
   cancel: '取消',
 };
 
-export type Messages = typeof zhCN;
+type Messages = typeof zhCN;
 
 const en: Messages = {
   untitled: 'Untitled',
+  today: 'Today',
+  yesterday: 'Yesterday',
   saved: 'Saved',
   newTab: 'New Tab',
   closeTab: 'Close Tab',
@@ -294,12 +300,14 @@ const en: Messages = {
   sourceCodeMode: 'Source Code Mode',
   focusMode: 'Focus',
   typewriterMode: 'Typewriter',
-  themeGithub: 'GitHub',
-  themeNight: 'Night',
-  themeNewsprint: 'Newsprint',
-  themeGothic: 'Gothic',
-  themePixyll: 'Pixyll',
-  themeWhitey: 'Whitey',
+  themes: {
+    github: 'GitHub',
+    night: 'Night',
+    newsprint: 'Newsprint',
+    gothic: 'Gothic',
+    pixyll: 'Pixyll',
+    whitey: 'Whitey',
+  },
   resetZoom: 'Reset zoom',
   wordCountBadge: (n: number) => `${n} words`,
   words: 'Words',

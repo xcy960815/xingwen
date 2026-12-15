@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as dialogs from '../../components/AppDialog';
+import { readTextFile } from '../../services/fsBridge';
 import { getMessages, WELCOME_MARKDOWN } from '../../i18n';
 import { extractOutlineFromMarkdown } from '../../markdown/outline';
 import { computeDocumentStats } from '../../markdown/stats';
@@ -107,5 +109,49 @@ describe('appStore scroll position', () => {
     expect(JSON.parse(raw)).toMatchObject({
       scrollPositions: { '/Notes/Quick Start.md': 360, '/Welcome.md': 120 },
     });
+  });
+});
+
+describe('document lifecycle', () => {
+  beforeEach(resetStore);
+
+  it('reuses the last tab as an empty document when it closes', async () => {
+    const { activeTabId, openFile, closeTab } = useAppStore.getState();
+    await openFile('/Welcome.md');
+    await closeTab(activeTabId);
+    const { tabs, ...state } = useAppStore.getState();
+    const empty = { filePath: null, content: '', savedContent: '', outline: [], isDirty: false };
+    expect(tabs).toEqual([expect.objectContaining({ id: activeTabId, ...empty })]);
+    expect(state).toMatchObject({ ...empty, activeTabId, lastFilePath: null, pendingScrollTop: 0 });
+  });
+
+  it('keeps unsaved edits on cancelled Save As and saves subsequent changes to the chosen path', async () => {
+    const { saveFile, updateDocumentContent } = useAppStore.getState();
+    updateDocumentContent('draft', [], computeDocumentStats('draft'));
+    const prompt = vi
+      .spyOn(dialogs, 'openPromptDialog')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/Notes/Copy.md');
+    try {
+      await saveFile({ saveAs: true });
+      expect(useAppStore.getState()).toMatchObject({
+        isDirty: true,
+        content: 'draft',
+        filePath: null,
+      });
+      await saveFile({ saveAs: true });
+      expect(await readTextFile('/Notes/Copy.md')).toBe('draft');
+      updateDocumentContent('final', [], computeDocumentStats('final'));
+      await saveFile({ silent: true });
+      expect(await readTextFile('/Notes/Copy.md')).toBe('final');
+      expect(useAppStore.getState().tabs[0]).toMatchObject({
+        fileName: 'Copy.md',
+        savedContent: 'final',
+        isDirty: false,
+      });
+      expect(prompt).toHaveBeenCalledTimes(2);
+    } finally {
+      prompt.mockRestore();
+    }
   });
 });

@@ -1,3 +1,5 @@
+import type { EditorAction } from './editor/commands';
+
 export interface FileEntry {
   name: string;
   path: string;
@@ -56,10 +58,17 @@ export type SidebarTab = 'files' | 'outline' | 'search';
 export type FileViewMode = 'tree' | 'list';
 export type FileSortBy = 'name' | 'modified';
 export type SortOrder = 'asc' | 'desc';
-export type ThemeName = 'github' | 'night' | 'newsprint' | 'gothic' | 'pixyll' | 'whitey';
+export const THEMES = ['github', 'night', 'newsprint', 'gothic', 'pixyll', 'whitey'] as const;
+export type ThemeName = (typeof THEMES)[number];
 export type Locale = 'zh-CN' | 'en';
-export type ImageInsertAction =
-  'none' | 'copy-current' | 'copy-assets' | 'copy-filename-assets' | 'copy-custom';
+export const IMAGE_ACTIONS = [
+  'none',
+  'copy-current',
+  'copy-assets',
+  'copy-filename-assets',
+  'copy-custom',
+] as const;
+export type ImageInsertAction = (typeof IMAGE_ACTIONS)[number];
 
 export interface ImageAssetOptions {
   docPath: string | null;
@@ -112,7 +121,6 @@ export interface AppPreferences {
 
 export interface FindOptions {
   query: string;
-  replaceText: string;
   caseSensitive: boolean;
   wholeWord: boolean;
   useRegex: boolean;
@@ -123,75 +131,8 @@ export interface FindStatus {
   total: number;
 }
 
-export type MenuAction =
-  | 'file:new'
-  | 'file:new-tab'
-  | 'file:close-tab'
-  | 'file:new-window'
-  | 'file:open'
-  | 'file:open-folder'
-  | 'file:save'
-  | 'file:save-as'
-  | 'file:quick-open'
-  | 'file:export-html'
-  | 'file:export-pdf'
-  | 'recent:clear'
-  | `recent:file:${number}`
-  | `recent:folder:${number}`
-  | 'edit:undo'
-  | 'edit:redo'
-  | 'edit:find'
-  | 'edit:find-replace'
-  | 'para:h1'
-  | 'para:h2'
-  | 'para:h3'
-  | 'para:h4'
-  | 'para:h5'
-  | 'para:h6'
-  | 'para:paragraph'
-  | 'para:heading-up'
-  | 'para:heading-down'
-  | 'para:blockquote'
-  | 'para:bullet-list'
-  | 'para:ordered-list'
-  | 'para:task-list'
-  | 'para:code-block'
-  | 'para:table'
-  | 'para:hr'
-  | 'fmt:strong'
-  | 'fmt:em'
-  | 'fmt:underline'
-  | 'fmt:code'
-  | 'fmt:strike'
-  | 'fmt:highlight'
-  | 'fmt:link'
-  | 'fmt:image'
-  | 'fmt:clear'
-  | 'view:toggle-sidebar'
-  | 'view:outline'
-  | 'view:files'
-  | 'view:search'
-  | 'view:source-mode'
-  | 'view:focus-mode'
-  | 'view:typewriter-mode'
-  | 'view:zoom-in'
-  | 'view:zoom-out'
-  | 'view:zoom-reset'
-  | 'theme:github'
-  | 'theme:night'
-  | 'theme:newsprint'
-  | 'theme:gothic'
-  | 'theme:pixyll'
-  | 'theme:whitey'
-  | 'app:preferences'
-  | 'app:check-update'
-  | 'webdav:config'
-  | 'webdav:sync'
-  | 'lang:zh-CN'
-  | 'lang:en';
-
 export interface EditorHandle {
-  runCommand(action: MenuAction): boolean;
+  runCommand(action: EditorAction): boolean;
   scrollToHeading(heading: OutlineHeading): void;
   find(options: FindOptions): FindStatus;
   findNext(): FindStatus;

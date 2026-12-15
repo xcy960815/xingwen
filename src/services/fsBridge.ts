@@ -4,9 +4,12 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
+import { compileFind } from '../search';
 import type {
   FileEntry,
+  FindOptions,
   ImageAssetOptions,
+  Locale,
   UpdateInfo,
   WebDavConfig,
   WebDavSyncSummary,
@@ -80,20 +83,11 @@ export const deletePath = (path: string): Promise<void> =>
 
 export const searchWorkspace = (
   root: string,
-  query: string,
-  caseSensitive: boolean,
-  wholeWord: boolean,
-  useRegex: boolean,
+  options: FindOptions,
 ): Promise<WorkspaceSearchResult[]> =>
   isTauri()
-    ? invoke<WorkspaceSearchResult[]>('search_workspace', {
-        root,
-        query,
-        caseSensitive,
-        wholeWord,
-        useRegex,
-      })
-    : Promise.resolve(virtualSearch(root, query, caseSensitive, wholeWord, useRegex));
+    ? invoke<WorkspaceSearchResult[]>('search_workspace', { root, ...options })
+    : Promise.resolve(virtualSearch(root, options));
 
 export const openExternalUrl = (url: string): Promise<void> => {
   if (isTauri()) return openUrl(url);
@@ -233,34 +227,17 @@ export const resolveImageSrc = (src: string, docPath: string | null): string => 
 export const takePendingOpenFiles = (): Promise<string[]> =>
   isTauri() ? invoke<string[]>('take_pending_open_files') : Promise.resolve([]);
 
-export const fsBridge = {
-  isTauri,
-  getAppVersion,
-  openFileDialog,
-  openFolderDialog,
-  saveFileDialog,
-  saveHtmlDialog,
-  getFileMtime,
-  createNewWindow,
-  readTextFile,
-  writeTextFile,
-  listDirectoryTree,
-  createFile,
-  createDirectory,
-  renamePath,
-  deletePath,
-  searchWorkspace,
-  openExternalUrl,
-  openImageDialog,
-  saveImageAsset,
-  copyImageAsset,
-  testWebdavConnection,
-  syncWebdavFolder,
-  checkForAppUpdate,
-  installPendingUpdate,
-  resolveImageSrc,
-  takePendingOpenFiles,
-};
+export function syncMenu({
+  locale,
+  recentFiles,
+  recentFolders,
+}: {
+  locale: Locale;
+  recentFiles: string[];
+  recentFolders: string[];
+}) {
+  if (isTauri()) void invoke('sync_menu', { locale, recentFiles, recentFolders });
+}
 
 // Browser preview mode: an in-memory workspace so every core flow works without Tauri.
 
@@ -440,22 +417,9 @@ function virtualDelete(path: string): void {
   }
 }
 
-function virtualSearch(
-  root: string,
-  query: string,
-  caseSensitive: boolean,
-  wholeWord: boolean,
-  useRegex: boolean,
-): WorkspaceSearchResult[] {
-  if (query === '') return [];
-  const pattern = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const source = wholeWord ? `\\b(?:${pattern})\\b` : pattern;
-  let regex: RegExp;
-  try {
-    regex = new RegExp(source, caseSensitive ? 'g' : 'gi');
-  } catch {
-    return [];
-  }
+function virtualSearch(root: string, options: FindOptions): WorkspaceSearchResult[] {
+  const regex = compileFind(options);
+  if (!regex) return [];
   const startNode = root === '/' ? undefined : requireNode(root);
   const files: VirtualNode[] = [];
   eachFile(startNode ? [startNode] : virtualRoot, (file) => files.push(file));

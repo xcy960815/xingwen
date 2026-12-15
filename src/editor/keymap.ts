@@ -8,11 +8,10 @@ import {
 import { redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
-import { Plugin, type Command } from 'prosemirror-state';
+import { Plugin } from 'prosemirror-state';
 import { addRowAfter, deleteRow, goToNextCell } from 'prosemirror-tables';
-import type { MenuAction } from '../types';
 import { markdownSchema } from '../markdown/schema';
-import { executeMenuAction } from './commands';
+import { editorCommands } from './commands';
 
 const POST_COMPOSITION_ENTER_MS = 100;
 
@@ -58,32 +57,26 @@ export function createImeGuardPlugin(): Plugin {
 }
 
 export function buildKeymap(): Plugin {
-  const bind =
-    (action: MenuAction): Command =>
-    (_state, dispatch, view) => {
-      if (!dispatch || !view) return false;
-      return executeMenuAction(view, action);
-    };
   const listItem = markdownSchema.nodes.list_item;
   const taskItem = markdownSchema.nodes.task_item;
 
   return keymap({
-    'Mod-b': bind('fmt:strong'),
-    'Mod-i': bind('fmt:em'),
-    'Mod-u': bind('fmt:underline'),
-    'Mod-`': bind('fmt:code'),
-    'Mod-Shift-x': bind('fmt:strike'),
-    'Mod-k': bind('fmt:link'),
-    'Mod-\\': bind('fmt:clear'),
-    'Mod-1': bind('para:h1'),
-    'Mod-2': bind('para:h2'),
-    'Mod-3': bind('para:h3'),
-    'Mod-4': bind('para:h4'),
-    'Mod-5': bind('para:h5'),
-    'Mod-6': bind('para:h6'),
-    'Mod-0': bind('para:paragraph'),
-    'Mod-=': bind('para:heading-up'),
-    'Mod--': bind('para:heading-down'),
+    'Mod-b': editorCommands['fmt:strong'],
+    'Mod-i': editorCommands['fmt:em'],
+    'Mod-u': editorCommands['fmt:underline'],
+    'Mod-`': editorCommands['fmt:code'],
+    'Mod-Shift-x': editorCommands['fmt:strike'],
+    'Mod-k': editorCommands['fmt:link'],
+    'Mod-\\': editorCommands['fmt:clear'],
+    'Mod-1': editorCommands['para:h1'],
+    'Mod-2': editorCommands['para:h2'],
+    'Mod-3': editorCommands['para:h3'],
+    'Mod-4': editorCommands['para:h4'],
+    'Mod-5': editorCommands['para:h5'],
+    'Mod-6': editorCommands['para:h6'],
+    'Mod-0': editorCommands['para:paragraph'],
+    'Mod-=': editorCommands['para:heading-up'],
+    'Mod--': editorCommands['para:heading-down'],
     'Mod-z': undo,
     'Mod-Shift-z': redo,
     'Shift-Enter': (state, dispatch) => {

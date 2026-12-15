@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { getMessages, WELCOME_MARKDOWN } from '../i18n';
+import { THEMES, IMAGE_ACTIONS } from '../types';
 import type {
   AppPreferences,
   DocumentStats,
@@ -18,7 +18,7 @@ import type {
   WebDavConfig,
   WebDavSyncSummary,
 } from '../types';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { extractOutlineFromMarkdown } from '../markdown/outline';
 import { computeDocumentStats } from '../markdown/stats';
 import { openConfirmDialog, openPromptDialog } from '../components/AppDialog';
@@ -96,14 +96,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseTheme(value: unknown, fallback: ThemeName): ThemeName {
-  return value === 'github' ||
-    value === 'night' ||
-    value === 'newsprint' ||
-    value === 'gothic' ||
-    value === 'pixyll' ||
-    value === 'whitey'
-    ? value
-    : fallback;
+  return THEMES.find((theme) => theme === value) ?? fallback;
 }
 
 const finiteNum = (v: unknown): number | null =>
@@ -182,13 +175,7 @@ function loadPrefs(): StoredPrefs {
       lightTheme: parseTheme(p.lightTheme, 'github'),
       darkTheme: parseTheme(p.darkTheme, 'night'),
       imageInsertAction:
-        p.imageInsertAction === 'none' ||
-        p.imageInsertAction === 'copy-current' ||
-        p.imageInsertAction === 'copy-assets' ||
-        p.imageInsertAction === 'copy-filename-assets' ||
-        p.imageInsertAction === 'copy-custom'
-          ? p.imageInsertAction
-          : 'copy-assets',
+        IMAGE_ACTIONS.find((action) => action === p.imageInsertAction) ?? 'copy-assets',
       imageCustomFolder:
         typeof p.imageCustomFolder === 'string' && p.imageCustomFolder !== ''
           ? p.imageCustomFolder
@@ -259,100 +246,87 @@ function joinUnder(dirPath: string, name: string): string {
   return dirPath === '/' ? `/${name}` : `${dirPath}/${name}`;
 }
 
-function tabFields(tab: DocumentTab): Omit<DocumentTab, 'id'> {
+type TabContent = Omit<DocumentTab, 'id'>;
+
+function activateTab(state: AppState, { id, ...content }: DocumentTab, tabs = state.tabs) {
   return {
-    filePath: tab.filePath,
-    fileName: tab.fileName,
-    content: tab.content,
-    savedContent: tab.savedContent,
-    isDirty: tab.isDirty,
-    outline: tab.outline,
-    stats: tab.stats,
-    lastKnownMtime: tab.lastKnownMtime,
-    externalChangePending: tab.externalChangePending,
+    ...content,
+    tabs,
+    activeTabId: id,
+    docVersion: state.docVersion + 1,
+    activeHeadingId: null,
+    lastFilePath: content.filePath,
+    pendingScrollTop:
+      content.filePath === null ? 0 : (state.scrollPositions[content.filePath] ?? 0),
   };
+}
+
+function openDocument(state: AppState, content: TabContent, inNewTab = false) {
+  const tab = { ...content, id: inNewTab ? `tab-${++tabSeq}` : state.activeTabId };
+  const tabs = inNewTab
+    ? [...state.tabs, tab]
+    : state.tabs.map((current) => (current.id === tab.id ? tab : current));
+  return activateTab(state, tab, tabs);
 }
 
 function syncActiveTab(
   state: { activeTabId: string; tabs: DocumentTab[] },
-  patch: Partial<DocumentTab>,
-): Partial<DocumentTab> & { tabs: DocumentTab[] } {
+  patch: Partial<TabContent>,
+): Partial<TabContent> & { tabs: DocumentTab[] } {
   return {
     ...patch,
     tabs: state.tabs.map((tab) => (tab.id === state.activeTabId ? { ...tab, ...patch } : tab)),
   };
 }
 
-function syncMenu(locale: Locale, recentFiles: string[], recentFolders: string[]): void {
-  if (!fsBridge.isTauri()) return;
-  void invoke('sync_menu', { locale, recentFiles, recentFolders });
-}
-
 let tabSeq = 0;
 let sessionRestored = false;
 
-function createTab(fileName: string, content: string): DocumentTab {
-  tabSeq += 1;
+function documentContent(
+  fileName: string,
+  content = '',
+  filePath: string | null = null,
+  lastKnownMtime: number | null = null,
+): TabContent {
   return {
-    id: `tab-${tabSeq}`,
-    filePath: null,
+    filePath,
     fileName,
     content,
     savedContent: content,
     isDirty: false,
     outline: extractOutlineFromMarkdown(content),
     stats: computeDocumentStats(content),
-    lastKnownMtime: null,
+    lastKnownMtime,
     externalChangePending: false,
   };
 }
 
 const prefs = loadPrefs();
-const welcome = WELCOME_MARKDOWN[prefs.locale];
-const initialTab = createTab(getMessages(prefs.locale).untitled, welcome);
+const initialContent = documentContent(
+  getMessages(prefs.locale).untitled,
+  WELCOME_MARKDOWN[prefs.locale],
+);
+const initialTab = { id: `tab-${++tabSeq}`, ...initialContent };
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-interface AppState {
-  filePath: string | null;
-  fileName: string;
-  content: string;
-  savedContent: string;
-  isDirty: boolean;
-  lastKnownMtime: number | null;
-  externalChangePending: boolean;
+interface AppState extends StoredPrefs, TabContent {
   docVersion: number;
   tabs: DocumentTab[];
   activeTabId: string;
   folderPath: string | null;
   fileTree: FileEntry[];
-  recentFiles: string[];
-  recentFolders: string[];
   editorMode: EditorMode;
   sidebarOpen: boolean;
   sidebarTab: SidebarTab;
-  sidebarWidth: number;
-  fileViewMode: FileViewMode;
-  fileSortBy: FileSortBy;
-  fileSortOrder: SortOrder;
-  focusMode: boolean;
-  typewriterMode: boolean;
-  theme: ThemeName;
-  locale: Locale;
   zoom: number;
   findOpen: boolean;
   findReplaceMode: boolean;
   findInitialQuery: string;
   quickOpenVisible: boolean;
-  outline: OutlineHeading[];
   activeHeadingId: string | null;
-  stats: DocumentStats;
   toast: string | null;
-  preferences: AppPreferences;
   preferencesOpen: boolean;
-  lastFolderPath: string | null;
-  lastFilePath: string | null;
-  scrollPositions: Record<string, number>;
   pendingScrollTop: number | null;
   setFileScrollTop: (path: string, scrollTop: number) => void;
   clearPendingScrollTop: () => void;
@@ -372,8 +346,7 @@ interface AppState {
   newTab: () => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => Promise<void>;
-  saveFile: (opts?: { silent?: boolean }) => Promise<void>;
-  saveFileAs: (opts?: { silent?: boolean }) => Promise<void>;
+  saveFile: (opts?: { silent?: boolean; saveAs?: boolean }) => Promise<void>;
   reloadCurrentFile: () => Promise<void>;
   dismissExternalChange: () => Promise<void>;
   clearRecentHistory: () => void;
@@ -399,7 +372,6 @@ interface AppState {
   setQuickOpenVisible: (visible: boolean) => void;
   setPreferencesOpen: (open: boolean) => void;
   updatePreferences: (patch: Partial<AppPreferences>) => void;
-  webdav: WebDavConfig;
   webdavModalOpen: boolean;
   webdavSyncing: boolean;
   webdavLastSyncAt: number | null;
@@ -408,7 +380,6 @@ interface AppState {
   setWebdavModalOpen: (open: boolean) => void;
   updateWebdavConfig: (patch: Partial<WebDavConfig>) => void;
   syncWebdav: (opts?: { silent?: boolean }) => Promise<void>;
-  ignoredUpdateVersion: string;
   updateInfo: UpdateInfo | null;
   updateModalOpen: boolean;
   updateChecking: boolean;
@@ -425,49 +396,29 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  filePath: initialTab.filePath,
-  fileName: initialTab.fileName,
-  content: initialTab.content,
-  savedContent: initialTab.savedContent,
-  isDirty: initialTab.isDirty,
-  lastKnownMtime: initialTab.lastKnownMtime,
-  externalChangePending: initialTab.externalChangePending,
+  ...prefs,
+  ...initialContent,
   docVersion: 0,
   tabs: [initialTab],
   activeTabId: initialTab.id,
   folderPath: null,
   fileTree: [],
-  recentFiles: prefs.recentFiles,
-  recentFolders: prefs.recentFolders,
   editorMode: 'wysiwyg',
   sidebarOpen: true,
   sidebarTab: 'files',
-  sidebarWidth: prefs.sidebarWidth,
-  fileViewMode: prefs.fileViewMode,
-  fileSortBy: prefs.fileSortBy,
-  fileSortOrder: prefs.fileSortOrder,
-  focusMode: prefs.focusMode,
-  typewriterMode: prefs.typewriterMode,
-  theme: prefs.theme,
-  locale: prefs.locale,
   zoom: 100,
   findOpen: false,
   findReplaceMode: false,
   findInitialQuery: '',
   quickOpenVisible: false,
-  outline: extractOutlineFromMarkdown(welcome),
   activeHeadingId: null,
-  stats: computeDocumentStats(welcome),
   toast: null,
-  preferences: prefs.preferences,
   preferencesOpen: false,
-  webdav: prefs.webdav,
   webdavModalOpen: false,
   webdavSyncing: false,
   webdavLastSyncAt: null,
   webdavLastSummary: null,
   webdavLastError: null,
-  ignoredUpdateVersion: prefs.ignoredUpdateVersion,
   updateInfo: null,
   updateModalOpen: false,
   updateChecking: false,
@@ -475,9 +426,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateStage: 'idle',
   updateProgress: null,
   updateBannerDismissed: false,
-  lastFolderPath: prefs.lastFolderPath,
-  lastFilePath: prefs.lastFilePath,
-  scrollPositions: prefs.scrollPositions,
   pendingScrollTop: null,
 
   markDirty: () => {
@@ -535,38 +483,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const content = await fsBridge.readTextFile(path);
     const lastKnownMtime = await fsBridge.getFileMtime(path);
     const recentFiles = [path, ...get().recentFiles.filter((item) => item !== path)].slice(0, 15);
-    const pendingScrollTop = get().scrollPositions[path] ?? 0;
-    const loaded = {
-      filePath: path,
-      fileName: fileNameOf(path),
-      content,
-      savedContent: content,
-      isDirty: false,
-      outline: extractOutlineFromMarkdown(content),
-      stats: computeDocumentStats(content),
-      lastKnownMtime,
-      externalChangePending: false,
-    };
-    const inNewTab = opts?.inNewTab === true;
-    set((state) => {
-      const nextTabs = inNewTab
-        ? {
-            tabs: [...state.tabs, { id: `tab-${(tabSeq += 1)}`, ...loaded }],
-            activeTabId: `tab-${tabSeq}`,
-            ...loaded,
-          }
-        : syncActiveTab(state, loaded);
-      return {
-        ...nextTabs,
-        recentFiles,
-        docVersion: state.docVersion + 1,
-        activeHeadingId: null,
-        lastFilePath: path,
-        pendingScrollTop,
-      };
-    });
+    const loaded = documentContent(fileNameOf(path), content, path, lastKnownMtime);
+    set((state) => ({ ...openDocument(state, loaded, opts?.inNewTab), recentFiles }));
     persistPrefs(get());
-    syncMenu(get().locale, get().recentFiles, get().recentFolders);
+    fsBridge.syncMenu(get());
   },
 
   openFileDialog: async () => {
@@ -590,7 +510,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastFolderPath: path,
     });
     persistPrefs(get());
-    syncMenu(get().locale, get().recentFiles, recentFolders);
+    fsBridge.syncMenu(get());
   },
 
   openFolderDialog: async () => {
@@ -603,39 +523,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().flushEditorSync();
     if (get().isDirty && !(await openConfirmDialog(getMessages(get().locale).discardChanges)))
       return;
-    const fileName = getMessages(get().locale).untitled;
-    set((state) => ({
-      docVersion: state.docVersion + 1,
-      activeHeadingId: null,
-      lastFilePath: null,
-      pendingScrollTop: 0,
-      ...syncActiveTab(state, {
-        filePath: null,
-        fileName,
-        content: '',
-        savedContent: '',
-        isDirty: false,
-        outline: [],
-        stats: computeDocumentStats(''),
-        lastKnownMtime: null,
-        externalChangePending: false,
-      }),
-    }));
+    set((state) => openDocument(state, documentContent(getMessages(state.locale).untitled)));
     persistPrefs(get());
   },
 
   newTab: () => {
     get().flushEditorSync();
-    const tab = createTab(getMessages(get().locale).untitled, '');
-    set((state) => ({
-      tabs: [...state.tabs, tab],
-      activeTabId: tab.id,
-      ...tabFields(tab),
-      docVersion: state.docVersion + 1,
-      activeHeadingId: null,
-      lastFilePath: tab.filePath,
-      pendingScrollTop: 0,
-    }));
+    set((state) => openDocument(state, documentContent(getMessages(state.locale).untitled), true));
     persistPrefs(get());
   },
 
@@ -643,14 +537,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().flushEditorSync();
     const tab = get().tabs.find((item) => item.id === id);
     if (tab === undefined || tab.id === get().activeTabId) return;
-    set((state) => ({
-      activeTabId: tab.id,
-      ...tabFields(tab),
-      docVersion: state.docVersion + 1,
-      activeHeadingId: null,
-      lastFilePath: tab.filePath,
-      pendingScrollTop: tab.filePath !== null ? (state.scrollPositions[tab.filePath] ?? 0) : 0,
-    }));
+    set((state) => activateTab(state, tab));
     persistPrefs(get());
   },
 
@@ -663,24 +550,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (target.isDirty && !(await openConfirmDialog(getMessages(state.locale).discardChanges)))
       return;
     if (state.tabs.length === 1) {
-      const fileName = getMessages(state.locale).untitled;
-      set((current) => ({
-        docVersion: current.docVersion + 1,
-        activeHeadingId: null,
-        lastFilePath: null,
-        pendingScrollTop: 0,
-        ...syncActiveTab(current, {
-          filePath: null,
-          fileName,
-          content: '',
-          savedContent: '',
-          isDirty: false,
-          outline: [],
-          stats: computeDocumentStats(''),
-          lastKnownMtime: null,
-          externalChangePending: false,
-        }),
-      }));
+      set((current) => openDocument(current, documentContent(getMessages(state.locale).untitled)));
       persistPrefs(get());
       return;
     }
@@ -690,83 +560,48 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const next = tabs[Math.min(index, tabs.length - 1)]!;
-    set((current) => ({
-      tabs,
-      activeTabId: next.id,
-      ...tabFields(next),
-      docVersion: current.docVersion + 1,
-      activeHeadingId: null,
-      lastFilePath: next.filePath,
-      pendingScrollTop: next.filePath !== null ? (current.scrollPositions[next.filePath] ?? 0) : 0,
-    }));
+    set((current) => activateTab(current, next, tabs));
     persistPrefs(get());
   },
 
-  saveFile: async (opts) => {
+  saveFile: async ({ silent, saveAs } = {}) => {
     get().flushEditorSync();
-    const { filePath, content, fileName } = get();
-    const silent = opts?.silent === true;
-    const commit = async (path: string, name: string) => {
-      const lastKnownMtime = await fsBridge.getFileMtime(path);
-      const pathChanged = get().filePath !== path;
-      set((state) => ({
-        ...syncActiveTab(state, {
-          filePath: path,
-          fileName: name,
-          savedContent: content,
-          isDirty: false,
-          lastKnownMtime,
-          externalChangePending: false,
-        }),
-        ...(pathChanged ? { lastFilePath: path } : {}),
-      }));
-      if (pathChanged) persistPrefs(get());
-      if (!silent) get().showToast(getMessages(get().locale).saved);
-    };
-    if (filePath !== null) {
-      await fsBridge.writeTextFile(filePath, content);
-      await commit(filePath, fileName);
-      syncWebdavAfterSave();
-      return;
-    }
-    if (fsBridge.isTauri()) {
-      await get().saveFileAs(opts);
-      return;
-    }
-    const name = fileName.endsWith('.md') ? fileName : `${fileName}.md`;
-    const path = `/${name}`;
-    await fsBridge.writeTextFile(path, content);
-    await commit(path, name);
-    await get().refreshFolder();
-    syncWebdavAfterSave();
-  },
-
-  saveFileAs: async (opts) => {
-    get().flushEditorSync();
-    const { content, fileName } = get();
-    const silent = opts?.silent === true;
+    const { filePath, fileName, content, locale } = get();
     const defaultName = fileName.endsWith('.md') ? fileName : `${fileName}.md`;
-    const path = fsBridge.isTauri()
-      ? await fsBridge.saveFileDialog(defaultName)
-      : await openPromptDialog(getMessages(get().locale).saveAs, defaultName);
-    if (path === null) return;
+    const choosePath = saveAs || (filePath === null && fsBridge.isTauri());
+    let path = filePath ?? `/${defaultName}`;
+    if (choosePath) {
+      const selected = fsBridge.isTauri()
+        ? await fsBridge.saveFileDialog(defaultName)
+        : await openPromptDialog(getMessages(locale).saveAs, defaultName);
+      if (selected === null) return;
+      path = selected;
+    }
     await fsBridge.writeTextFile(path, content);
     const lastKnownMtime = await fsBridge.getFileMtime(path);
+    const rememberPath = choosePath || get().filePath !== path;
     set((state) => ({
       ...syncActiveTab(state, {
         filePath: path,
-        fileName: fileNameOf(path),
+        fileName: choosePath ? fileNameOf(path) : filePath === null ? defaultName : fileName,
         savedContent: content,
         isDirty: false,
         lastKnownMtime,
         externalChangePending: false,
       }),
-      lastFilePath: path,
+      ...(rememberPath ? { lastFilePath: path } : {}),
     }));
-    persistPrefs(get());
+    if (rememberPath) persistPrefs(get());
     if (!silent) get().showToast(getMessages(get().locale).saved);
-    await get().refreshFolder();
-    syncWebdavAfterSave();
+    if (saveAs || filePath === null) await get().refreshFolder();
+    const state = get();
+    if (
+      state.webdav.autoSyncOnSave &&
+      state.webdav.url.trim() !== '' &&
+      state.folderPath !== null
+    ) {
+      void state.syncWebdav();
+    }
   },
 
   reloadCurrentFile: async () => {
@@ -803,7 +638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearRecentHistory: () => {
     set({ recentFiles: [], recentFolders: [] });
     persistPrefs(get());
-    syncMenu(get().locale, [], []);
+    fsBridge.syncMenu(get());
   },
 
   refreshFolder: async () => {
@@ -957,7 +792,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ locale });
     }
     persistPrefs(get());
-    syncMenu(locale, get().recentFiles, get().recentFolders);
+    fsBridge.syncMenu(get());
   },
   setZoom: (zoom) => set({ zoom: Math.min(200, Math.max(60, zoom)) }),
   openFind: (replaceMode, initialQuery = '') =>
@@ -1148,10 +983,3 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 }));
-
-function syncWebdavAfterSave(): void {
-  const state = useAppStore.getState();
-  if (state.webdav.autoSyncOnSave && state.webdav.url.trim() !== '' && state.folderPath !== null) {
-    void state.syncWebdav();
-  }
-}

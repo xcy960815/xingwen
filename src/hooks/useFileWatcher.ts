@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { getMessages } from '../i18n';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 
 export function useFileWatcher(): void {

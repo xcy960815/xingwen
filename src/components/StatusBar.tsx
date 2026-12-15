@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Cloud, PanelLeft, Settings } from 'lucide-react';
 import { getMessages } from '../i18n';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
-import type { ThemeName } from '../types';
+import { THEMES } from '../types';
 
-const THEMES: readonly ThemeName[] = ['github', 'night', 'newsprint', 'gothic', 'pixyll', 'whitey'];
+const buttonClass = 'flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg';
 
 export function StatusBar() {
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
@@ -41,21 +41,19 @@ export function StatusBar() {
       cancelled = true;
     };
   }, []);
-  const themeNames: Record<ThemeName, string> = {
-    github: m.themeGithub,
-    night: m.themeNight,
-    newsprint: m.themeNewsprint,
-    gothic: m.themeGothic,
-    pixyll: m.themePixyll,
-    whitey: m.themeWhitey,
-  };
+  const stat = (label: string, value: number | string) => (
+    <div className="flex justify-between gap-4">
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
 
   return (
     <footer className="relative flex items-center justify-between h-7 px-2.5 text-[11px] text-muted bg-sidebar border-t border-border select-none print:hidden">
       <div className="flex items-center gap-1">
         <button
           type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+          className={buttonClass}
           title={m.toggleSidebar}
           aria-pressed={sidebarOpen}
           onClick={toggleSidebar}
@@ -64,7 +62,7 @@ export function StatusBar() {
         </button>
         <button
           type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+          className={buttonClass}
           title={m.sourceCodeMode}
           onClick={() => setEditorMode(editorMode === 'wysiwyg' ? 'source' : 'wysiwyg')}
         >
@@ -82,7 +80,7 @@ export function StatusBar() {
         ) : null}
         <button
           type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+          className={buttonClass}
           title={m.preferences}
           onClick={() => setPreferencesOpen(true)}
         >
@@ -90,7 +88,7 @@ export function StatusBar() {
         </button>
         <button
           type="button"
-          className={`flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg${webdavSyncing ? ' text-accent' : ''}`}
+          className={`${buttonClass}${webdavSyncing ? ' text-accent' : ''}`}
           title={m.webdavConfig}
           onClick={() => setWebdavModalOpen(true)}
         >
@@ -100,14 +98,14 @@ export function StatusBar() {
       <div className="flex items-center gap-1">
         <button
           type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+          className={buttonClass}
           onClick={() => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!)}
         >
-          {themeNames[theme]}
+          {m.themes[theme]}
         </button>
         <button
           type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+          className={buttonClass}
           title={m.switchLanguage}
           onClick={() => setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')}
         >
@@ -116,18 +114,14 @@ export function StatusBar() {
         {zoom !== 100 ? (
           <button
             type="button"
-            className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
+            className={buttonClass}
             title={m.resetZoom}
             onClick={() => setZoom(100)}
           >
             {`${zoom}%`}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
-          onClick={() => setStatsOpen(!statsOpen)}
-        >
+        <button type="button" className={buttonClass} onClick={() => setStatsOpen(!statsOpen)}>
           {m.wordCountBadge(stats.words)}
         </button>
         {appVersion !== null ? (
@@ -155,36 +149,15 @@ export function StatusBar() {
       </div>
       {statsOpen ? (
         <div className="absolute bottom-8 right-2.5 z-50 flex flex-col gap-1 min-w-45 py-2.5 px-3 bg-panel border border-border rounded-lg shadow-panel text-xs text-fg [&_span:last-child]:text-accent">
-          <div className="flex justify-between gap-4">
-            <span>{m.words}</span>
-            <span>{stats.words}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span>{m.chars}</span>
-            <span>{stats.chars}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span>{m.charsNoSpaces}</span>
-            <span>{stats.charsNoSpaces}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span>{m.lines}</span>
-            <span>{stats.lines}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span>{m.readingTime}</span>
-            <span>{m.minutes(stats.readingMinutes)}</span>
-          </div>
+          {stat(m.words, stats.words)}
+          {stat(m.chars, stats.chars)}
+          {stat(m.charsNoSpaces, stats.charsNoSpaces)}
+          {stat(m.lines, stats.lines)}
+          {stat(m.readingTime, m.minutes(stats.readingMinutes))}
           {stats.selectionWords > 0 || stats.selectionChars > 0 ? (
             <>
-              <div className="flex justify-between gap-4">
-                <span>{m.selectionWords}</span>
-                <span>{stats.selectionWords}</span>
-              </div>
-              <div className="flex justify-between gap-4">
-                <span>{m.selectionChars}</span>
-                <span>{stats.selectionChars}</span>
-              </div>
+              {stat(m.selectionWords, stats.selectionWords)}
+              {stat(m.selectionChars, stats.selectionChars)}
             </>
           ) : null}
         </div>

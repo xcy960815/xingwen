@@ -1,5 +1,5 @@
 import { getMessages } from '../i18n';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 import { Modal } from './ui/Dialog';
 

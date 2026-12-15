@@ -6,45 +6,23 @@ import { Compartment, StateEffect, StateField } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { extractOutlineFromMarkdown } from '../markdown/outline';
+import { createDocumentSync } from './documentSync';
 import { computeDocumentStats } from '../markdown/stats';
 import { useAppStore } from '../store/appStore';
-import type { EditorHandle, FindOptions, FindStatus, MenuAction } from '../types';
-import { compileFind, findStatus } from './plugins';
+import type { EditorHandle, FindStatus } from '../types';
+import type { EditorAction } from './commands';
+import { findMatches, findStatus, type FindState } from '../search';
 
-interface SourceFind {
-  options: FindOptions | null;
-  matches: { from: number; to: number }[];
-  activeIndex: number;
-}
+const setFind = StateEffect.define<FindState>();
 
-const setFind = StateEffect.define<SourceFind>();
-
-function sourceMatches(text: string, options: FindOptions): { from: number; to: number }[] {
-  const pattern = compileFind(options);
-  if (!pattern) return [];
-  const matches: { from: number; to: number }[] = [];
-  let found = pattern.exec(text);
-  while (found) {
-    if (found[0].length === 0) pattern.lastIndex = found.index + 1;
-    else matches.push({ from: found.index, to: found.index + found[0].length });
-    found = pattern.exec(text);
-  }
-  return matches;
-}
-
-const findField = StateField.define<SourceFind>({
+const findField = StateField.define<FindState>({
   create: () => ({ options: null, matches: [], activeIndex: 0 }),
   update(value, tr) {
     for (const effect of tr.effects) {
       if (effect.is(setFind)) return effect.value;
     }
     if (!tr.docChanged || !value.options) return value;
-    const matches = sourceMatches(tr.newDoc.toString(), value.options);
-    return {
-      options: value.options,
-      matches,
-      activeIndex: matches.length === 0 ? 0 : Math.min(value.activeIndex, matches.length - 1),
-    };
+    return findMatches(tr.newDoc.toString(), value.options, value.activeIndex);
   },
   provide: (field) =>
     EditorView.decorations.from(field, (value) => {
@@ -60,23 +38,20 @@ const findField = StateField.define<SourceFind>({
     }),
 });
 
-function revealFind(view: EditorView, next: SourceFind): FindStatus {
+function revealFind(
+  view: EditorView,
+  next: FindState,
+  changes?: { from: number; to: number; insert: string },
+): FindStatus {
   const match = next.matches[next.activeIndex];
   view.dispatch({
+    changes,
     effects: match
       ? [setFind.of(next), EditorView.scrollIntoView(match.from, { y: 'center' })]
       : setFind.of(next),
     selection: match ? { anchor: match.from, head: match.to } : undefined,
   });
   return findStatus(next);
-}
-
-function runSourceFind(view: EditorView, options: FindOptions): FindStatus {
-  return revealFind(view, {
-    options,
-    matches: sourceMatches(view.state.doc.toString(), options),
-    activeIndex: 0,
-  });
 }
 
 function stepSourceFind(view: EditorView, delta: 1 | -1): FindStatus {
@@ -96,38 +71,20 @@ function replaceSourceCurrent(view: EditorView, replacement: string): FindStatus
     view.state.doc.sliceString(0, current.from) +
     replacement +
     view.state.doc.sliceString(current.to);
-  const matches = sourceMatches(nextText, prev.options);
-  const activeIndex = matches.length === 0 ? 0 : Math.min(prev.activeIndex, matches.length - 1);
-  const next: SourceFind = { options: prev.options, matches, activeIndex };
-  const active = matches[activeIndex];
-  view.dispatch({
-    changes: { from: current.from, to: current.to, insert: replacement },
-    effects: active
-      ? [setFind.of(next), EditorView.scrollIntoView(active.from, { y: 'center' })]
-      : setFind.of(next),
-    selection: active ? { anchor: active.from, head: active.to } : undefined,
+  return revealFind(view, findMatches(nextText, prev.options, prev.activeIndex), {
+    ...current,
+    insert: replacement,
   });
-  return findStatus(next);
 }
 
 function replaceSourceAll(view: EditorView, replacement: string): number {
   const prev = view.state.field(findField);
   if (!prev.options || prev.matches.length === 0) return 0;
-  let text = view.state.doc.toString();
-  const changes: { from: number; to: number; insert: string }[] = [];
-  for (let index = prev.matches.length - 1; index >= 0; index -= 1) {
-    const match = prev.matches[index]!;
-    changes.push({ from: match.from, to: match.to, insert: replacement });
-    text = text.slice(0, match.from) + replacement + text.slice(match.to);
-  }
-  view.dispatch({
-    changes,
-    effects: setFind.of({
-      options: prev.options,
-      matches: sourceMatches(text, prev.options),
-      activeIndex: 0,
-    }),
-  });
+  const changes = view.state.changes(
+    prev.matches.map((match) => ({ ...match, insert: replacement })),
+  );
+  const text = changes.apply(view.state.doc).toString();
+  view.dispatch({ changes, effects: setFind.of(findMatches(text, prev.options)) });
   return prev.matches.length;
 }
 
@@ -198,7 +155,7 @@ function toggleHeading(view: EditorView, level: 1 | 2 | 3 | 4 | 5 | 6): boolean 
   return true;
 }
 
-function runSourceCommand(view: EditorView, action: MenuAction): boolean {
+function runSourceCommand(view: EditorView, action: EditorAction): boolean {
   switch (action) {
     case 'edit:undo':
       return undo(view);
@@ -246,8 +203,6 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
-    let syncTimer: ReturnType<typeof setTimeout> | undefined;
-    let dirtyDocPending = false;
     const cm = new EditorView({
       parent: mount,
       doc: useAppStore.getState().content,
@@ -263,28 +218,20 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
         findField,
         EditorView.updateListener.of((update) => {
           if (updating.current) return;
-          const store = useAppStore.getState();
           if (update.docChanged) {
-            store.markDirty();
-            dirtyDocPending = true;
-            if (syncTimer !== undefined) clearTimeout(syncTimer);
-            syncTimer = setTimeout(flushSync, 150);
+            sync.schedule();
           } else if (update.selectionSet) {
             const sel = update.state.selection.main;
-            store.updateSelectionStats(
-              sel.empty ? '' : update.state.doc.sliceString(sel.from, sel.to),
-            );
+            useAppStore
+              .getState()
+              .updateSelectionStats(
+                sel.empty ? '' : update.state.doc.sliceString(sel.from, sel.to),
+              );
           }
         }),
       ],
     });
-    const flushSync = () => {
-      if (syncTimer !== undefined) {
-        clearTimeout(syncTimer);
-        syncTimer = undefined;
-      }
-      if (!dirtyDocPending) return;
-      dirtyDocPending = false;
+    const sync = createDocumentSync(() => {
       const text = cm.state.doc.toString();
       const sel = cm.state.selection.main;
       const selectionText = sel.empty ? '' : cm.state.doc.sliceString(sel.from, sel.to);
@@ -295,21 +242,11 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
           extractOutlineFromMarkdown(text),
           computeDocumentStats(text, selectionText),
         );
-    };
-    cancelPendingSyncRef.current = () => {
-      if (syncTimer !== undefined) {
-        clearTimeout(syncTimer);
-        syncTimer = undefined;
-      }
-      dirtyDocPending = false;
-    };
-    useAppStore.getState().registerEditorFlush(flushSync);
-    window.addEventListener('beforeunload', flushSync);
+    });
+    cancelPendingSyncRef.current = sync.cancel;
     cmRef.current = cm;
     return () => {
-      window.removeEventListener('beforeunload', flushSync);
-      flushSync();
-      useAppStore.getState().registerEditorFlush(null);
+      sync.destroy();
       cancelPendingSyncRef.current = null;
       cm.destroy();
       cmRef.current = null;
@@ -361,7 +298,9 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
       },
       find(options) {
         const cm = cmRef.current;
-        return cm ? runSourceFind(cm, options) : { current: 0, total: 0 };
+        return cm
+          ? revealFind(cm, findMatches(cm.state.doc.toString(), options))
+          : { current: 0, total: 0 };
       },
       findNext() {
         const cm = cmRef.current;

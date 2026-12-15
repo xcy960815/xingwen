@@ -1,12 +1,13 @@
-import { DOMParser as PMDOMParser, Slice, type Node } from 'prosemirror-model';
+import { DOMParser as PMDOMParser, Slice } from 'prosemirror-model';
 import { Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import type { EditorView } from 'prosemirror-view';
-import { getMessages } from '../i18n';
+import { findMatches, findStatus, type FindState } from '../search';
+import { imageAssetOptions, showImageError } from './commands';
 import { parseMarkdown } from '../markdown/parser';
 import { cleanPastedHtml, looksLikeMarkdown } from '../markdown/paste';
 import { markdownSchema } from '../markdown/schema';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 import type { FindOptions, FindStatus } from '../types';
 
@@ -40,56 +41,7 @@ export function createFocusModePlugin(initialEnabled = false): Plugin {
   });
 }
 
-export interface FindPluginState {
-  options: FindOptions | null;
-  matches: Array<{ from: number; to: number }>;
-  activeIndex: number;
-}
-
-export const findPluginKey = new PluginKey<FindPluginState>('findReplace');
-
-export function compileFind(options: FindOptions): RegExp | null {
-  if (!options.query) return null;
-  const source = options.useRegex
-    ? options.query
-    : options.query.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-  const body = options.wholeWord ? `\\b(?:${source})\\b` : source;
-  try {
-    return new RegExp(body, options.caseSensitive ? 'g' : 'gi');
-  } catch {
-    return null;
-  }
-}
-
-function findMatches(doc: Node, options: FindOptions): Array<{ from: number; to: number }> {
-  const pattern = compileFind(options);
-  if (!pattern) return [];
-  const matches: Array<{ from: number; to: number }> = [];
-  doc.descendants((node, pos) => {
-    if (!node.isTextblock) return;
-    const text = node.textBetween(0, node.content.size, '', '\ufffc');
-    pattern.lastIndex = 0;
-    let found = pattern.exec(text);
-    while (found) {
-      if (found[0].length === 0) pattern.lastIndex = found.index + 1;
-      else
-        matches.push({ from: pos + 1 + found.index, to: pos + 1 + found.index + found[0].length });
-      found = pattern.exec(text);
-    }
-    return false;
-  });
-  return matches;
-}
-
-export function findStatus(pluginState: {
-  matches: readonly unknown[];
-  activeIndex: number;
-}): FindStatus {
-  return {
-    current: pluginState.matches.length === 0 ? 0 : pluginState.activeIndex + 1,
-    total: pluginState.matches.length,
-  };
-}
+const findPluginKey = new PluginKey<FindState>('findReplace');
 
 function scrollMatchIntoView(view: EditorView): void {
   view.dom
@@ -97,29 +49,25 @@ function scrollMatchIntoView(view: EditorView): void {
     ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
-function revealFind(view: EditorView, pluginState: FindPluginState): void {
-  const match = pluginState.matches[pluginState.activeIndex];
-  const tr = view.state.tr.setMeta(findPluginKey, pluginState);
+function revealFind(view: EditorView, next: FindState, tr = view.state.tr): FindStatus {
+  const match = next.matches[next.activeIndex];
+  tr.setMeta(findPluginKey, next);
   if (match) tr.setSelection(TextSelection.create(tr.doc, match.from, match.to));
   view.dispatch(tr);
   if (match) scrollMatchIntoView(view);
+  return findStatus(next);
 }
 
 export function createFindPlugin(): Plugin {
-  return new Plugin<FindPluginState>({
+  return new Plugin<FindState>({
     key: findPluginKey,
     state: {
-      init: (): FindPluginState => ({ options: null, matches: [], activeIndex: 0 }),
+      init: (): FindState => ({ options: null, matches: [], activeIndex: 0 }),
       apply(tr, prev) {
-        const meta: FindPluginState | undefined = tr.getMeta(findPluginKey);
+        const meta: FindState | undefined = tr.getMeta(findPluginKey);
         if (meta !== undefined) return meta;
         if (!tr.docChanged || !prev.options) return prev;
-        const matches = findMatches(tr.doc, prev.options);
-        return {
-          options: prev.options,
-          matches,
-          activeIndex: matches.length === 0 ? 0 : Math.min(prev.activeIndex, matches.length - 1),
-        };
+        return findMatches(tr.doc, prev.options, prev.activeIndex);
       },
     },
     props: {
@@ -143,24 +91,17 @@ export function createFindPlugin(): Plugin {
 }
 
 export function runFindInView(view: EditorView, options: FindOptions): FindStatus {
-  const next: FindPluginState = {
-    options,
-    matches: findMatches(view.state.doc, options),
-    activeIndex: 0,
-  };
-  revealFind(view, next);
-  return findStatus(next);
+  return revealFind(view, findMatches(view.state.doc, options));
 }
 
 export function stepFindInView(view: EditorView, delta: 1 | -1): FindStatus {
   const prev = findPluginKey.getState(view.state);
   if (!prev || prev.matches.length === 0) return { current: 0, total: 0 };
-  const next: FindPluginState = {
+  const next: FindState = {
     ...prev,
     activeIndex: (prev.activeIndex + delta + prev.matches.length) % prev.matches.length,
   };
-  revealFind(view, next);
-  return findStatus(next);
+  return revealFind(view, next);
 }
 
 export function replaceCurrentInView(view: EditorView, replacement: string): FindStatus {
@@ -169,31 +110,18 @@ export function replaceCurrentInView(view: EditorView, replacement: string): Fin
   const current = prev.matches[prev.activeIndex];
   if (!current) return findStatus(prev);
   const tr = view.state.tr.insertText(replacement, current.from, current.to);
-  const matches = findMatches(tr.doc, prev.options);
-  const next: FindPluginState = {
-    options: prev.options,
-    matches,
-    activeIndex: matches.length === 0 ? 0 : Math.min(prev.activeIndex, matches.length - 1),
-  };
-  const active = next.matches[next.activeIndex];
-  if (active) tr.setSelection(TextSelection.create(tr.doc, active.from, active.to));
-  tr.setMeta(findPluginKey, next);
-  view.dispatch(tr);
-  if (active) scrollMatchIntoView(view);
-  return findStatus(next);
+  return revealFind(view, findMatches(tr.doc, prev.options, prev.activeIndex), tr);
 }
 
 export function replaceAllInView(view: EditorView, replacement: string): number {
   const prev = findPluginKey.getState(view.state);
-  if (!prev || prev.matches.length === 0) return 0;
+  if (!prev?.options || prev.matches.length === 0) return 0;
   const tr = view.state.tr;
   for (let index = prev.matches.length - 1; index >= 0; index -= 1) {
-    const match = prev.matches[index];
-    if (!match) continue;
+    const match = prev.matches[index]!;
     tr.insertText(replacement, match.from, match.to);
   }
-  const matches = prev.options ? findMatches(tr.doc, prev.options) : [];
-  tr.setMeta(findPluginKey, { options: prev.options, matches, activeIndex: 0 });
+  tr.setMeta(findPluginKey, findMatches(tr.doc, prev.options));
   view.dispatch(tr);
   return prev.matches.length;
 }
@@ -235,41 +163,30 @@ function toggleTaskCheckbox(view: EditorView, item: HTMLLIElement): void {
   );
 }
 
-function insertImageFiles(view: EditorView, files: File[], dropPos?: number): void {
-  void (async () => {
-    const { filePath, preferences, locale, showToast } = useAppStore.getState();
-    const options = {
-      docPath: filePath,
-      action: preferences.imageInsertAction,
-      customFolder: preferences.imageCustomFolder,
-      useRelativePath: preferences.imageUseRelativePath,
-      addDotSlash: preferences.imageAddDotSlash,
-    };
-    let pos = dropPos;
-    try {
-      for (const file of files) {
-        const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-        const name = file.name || `image.${ext}`;
-        const src = await fsBridge.saveImageAsset(
-          options,
-          name,
-          new Uint8Array(await file.arrayBuffer()),
-        );
-        const image = markdownSchema.nodes.image.create({ src });
-        if (pos === undefined) {
-          view.dispatch(view.state.tr.replaceSelectionWith(image).scrollIntoView());
-        } else {
-          view.dispatch(view.state.tr.insert(pos, image).scrollIntoView());
-          pos += image.nodeSize;
-        }
-      }
-    } catch (error: unknown) {
-      const raw = error instanceof Error ? error.message : String(error);
-      showToast(
-        raw === 'Please save the document first.' ? getMessages(locale).imageSaveDocFirst : raw,
+async function insertImageFiles(view: EditorView, files: File[], dropPos?: number) {
+  const { locale } = useAppStore.getState();
+  const options = imageAssetOptions();
+  let pos = dropPos;
+  try {
+    for (const file of files) {
+      const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+      const name = file.name || `image.${ext}`;
+      const src = await fsBridge.saveImageAsset(
+        options,
+        name,
+        new Uint8Array(await file.arrayBuffer()),
       );
+      const image = markdownSchema.nodes.image.create({ src });
+      if (pos === undefined) {
+        view.dispatch(view.state.tr.replaceSelectionWith(image).scrollIntoView());
+      } else {
+        view.dispatch(view.state.tr.insert(pos, image).scrollIntoView());
+        pos += image.nodeSize;
+      }
     }
-  })();
+  } catch (error) {
+    showImageError(error, locale);
+  }
 }
 
 let nextPastePlain = false;
@@ -357,7 +274,7 @@ export function createEditorInteractionPlugin(): Plugin {
           if (files.length > 0) {
             nextPastePlain = false;
             event.preventDefault();
-            insertImageFiles(view, files);
+            void insertImageFiles(view, files);
             return true;
           }
         }
@@ -385,7 +302,7 @@ export function createEditorInteractionPlugin(): Plugin {
         const pos =
           view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ??
           view.state.selection.from;
-        insertImageFiles(view, files, pos);
+        void insertImageFiles(view, files, pos);
         return true;
       },
       handleDOMEvents: {

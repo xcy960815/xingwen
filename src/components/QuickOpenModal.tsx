@@ -1,17 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { getMessages } from '../i18n';
-import type { FileEntry } from '../types';
+import { flattenFiles } from '../services/files';
 import { useAppStore } from '../store/appStore';
 import { Modal } from './ui/Dialog';
-
-function flattenFiles(entries: FileEntry[]): FileEntry[] {
-  const files: FileEntry[] = [];
-  for (const entry of entries) {
-    if (entry.isDir) files.push(...flattenFiles(entry.children ?? []));
-    else files.push(entry);
-  }
-  return files;
-}
 
 export function QuickOpenModal() {
   const quickOpenVisible = useAppStore((state) => state.quickOpenVisible);
@@ -24,28 +15,13 @@ export function QuickOpenModal() {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const seen = new Set<string>();
-  const merged: string[] = [];
-  if (quickOpenVisible) {
-    for (const file of flattenFiles(fileTree)) {
-      if (seen.has(file.path)) continue;
-      seen.add(file.path);
-      merged.push(file.path);
-    }
-    for (const path of recentFiles) {
-      if (seen.has(path)) continue;
-      seen.add(path);
-      merged.push(path);
-    }
-  }
+  const paths = useMemo(() => {
+    if (!quickOpenVisible) return [];
+    const files = flattenFiles(fileTree).map((file) => file.path);
+    return [...new Set([...files, ...recentFiles])];
+  }, [quickOpenVisible, fileTree, recentFiles]);
   const needle = query.toLowerCase();
-  const items = merged
-    .filter((path) => {
-      if (needle === '') return true;
-      const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-      return name.includes(needle) || path.toLowerCase().includes(needle);
-    })
-    .slice(0, 50);
+  const items = paths.filter((path) => path.toLowerCase().includes(needle)).slice(0, 50);
 
   const openSelected = (path: string) => {
     void openFile(path);
@@ -79,14 +55,11 @@ export function QuickOpenModal() {
           setSelectedIndex(0);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             if (items.length === 0) return;
-            setSelectedIndex((index) => (index + 1) % items.length);
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            if (items.length === 0) return;
-            setSelectedIndex((index) => (index - 1 + items.length) % items.length);
+            const delta = e.key === 'ArrowDown' ? 1 : -1;
+            setSelectedIndex((index) => (index + delta + items.length) % items.length);
           } else if (e.key === 'Enter') {
             e.preventDefault();
             const path = items[selectedIndex];

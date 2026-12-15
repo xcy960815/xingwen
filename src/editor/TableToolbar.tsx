@@ -11,15 +11,7 @@ import {
 import type { EditorView } from 'prosemirror-view';
 import { getMessages } from '../i18n';
 import { useAppStore } from '../store/appStore';
-import {
-  addTableColAfter,
-  addTableRowAfter,
-  deleteTableCmd,
-  deleteTableCol,
-  deleteTableRow,
-  setTableColAlign,
-  type ActiveTableInfo,
-} from './commands';
+import { tableActions, setTableColAlign, type ActiveTableInfo } from './commands';
 
 export function TableToolbar({
   view,
@@ -42,93 +34,55 @@ export function TableToolbar({
   const top = Math.max(4, tableRect.top - paneRect.top + pane.scrollTop - 36);
   const left = tableRect.left - paneRect.left;
 
+  const icons = {
+    addRow: [Rows3, Plus],
+    deleteRow: [Rows3, Minus],
+    addCol: [Columns3, Plus],
+    deleteCol: [Columns3, Minus],
+    deleteTable: [Trash2],
+  } as const;
+  const inactive = 'flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover';
   return (
     <div
       className="absolute z-30 flex items-center gap-0.5 py-1 px-1.5 bg-panel border border-border rounded-lg shadow-panel print:hidden"
       style={{ top, left }}
       onMouseDown={(e) => e.preventDefault()}
     >
-      <button
-        type="button"
-        title={m.alignLeft}
-        className={
-          tableInfo.align === 'left'
-            ? 'flex p-1 rounded-[5px] text-accent bg-active-bg'
-            : 'flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover'
-        }
-        onClick={() => setTableColAlign('left')(view.state, view.dispatch, view)}
-      >
-        <AlignLeft size={14} />
-      </button>
-      <button
-        type="button"
-        title={m.alignCenter}
-        className={
-          tableInfo.align === 'center'
-            ? 'flex p-1 rounded-[5px] text-accent bg-active-bg'
-            : 'flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover'
-        }
-        onClick={() => setTableColAlign('center')(view.state, view.dispatch, view)}
-      >
-        <AlignCenter size={14} />
-      </button>
-      <button
-        type="button"
-        title={m.alignRight}
-        className={
-          tableInfo.align === 'right'
-            ? 'flex p-1 rounded-[5px] text-accent bg-active-bg'
-            : 'flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover'
-        }
-        onClick={() => setTableColAlign('right')(view.state, view.dispatch, view)}
-      >
-        <AlignRight size={14} />
-      </button>
+      {(
+        [
+          ['left', m.alignLeft, AlignLeft],
+          ['center', m.alignCenter, AlignCenter],
+          ['right', m.alignRight, AlignRight],
+        ] as const
+      ).map(([align, title, Icon]) => (
+        <button
+          key={align}
+          type="button"
+          title={title}
+          className={
+            tableInfo.align === align ? 'flex p-1 rounded-[5px] text-accent bg-active-bg' : inactive
+          }
+          onClick={() => setTableColAlign(align)(view.state, view.dispatch, view)}
+        >
+          <Icon size={14} />
+        </button>
+      ))}
       <span className="w-px h-4 mx-0.75 bg-border" />
-      <button
-        type="button"
-        title={m.addRow}
-        className="flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover"
-        onClick={() => addTableRowAfter(view.state, view.dispatch)}
-      >
-        <Rows3 size={14} />
-        <Plus size={12} />
-      </button>
-      <button
-        type="button"
-        title={m.deleteRow}
-        className="flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover"
-        onClick={() => deleteTableRow(view.state, view.dispatch)}
-      >
-        <Rows3 size={14} />
-        <Minus size={12} />
-      </button>
-      <button
-        type="button"
-        title={m.addCol}
-        className="flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover"
-        onClick={() => addTableColAfter(view.state, view.dispatch)}
-      >
-        <Columns3 size={14} />
-        <Plus size={12} />
-      </button>
-      <button
-        type="button"
-        title={m.deleteCol}
-        className="flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover"
-        onClick={() => deleteTableCol(view.state, view.dispatch)}
-      >
-        <Columns3 size={14} />
-        <Minus size={12} />
-      </button>
-      <button
-        type="button"
-        title={m.deleteTable}
-        className="flex p-1 rounded-[5px] text-muted hover:text-fg hover:bg-hover"
-        onClick={() => deleteTableCmd(view.state, view.dispatch)}
-      >
-        <Trash2 size={14} />
-      </button>
+      {tableActions.map(({ label, command }) => {
+        const [Icon, Modifier] = icons[label];
+        return (
+          <button
+            key={label}
+            type="button"
+            title={m[label]}
+            className={inactive}
+            onClick={() => command(view.state, view.dispatch)}
+          >
+            <Icon size={14} />
+            {Modifier && <Modifier size={12} />}
+          </button>
+        );
+      })}
     </div>
   );
 }

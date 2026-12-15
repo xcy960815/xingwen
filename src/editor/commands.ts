@@ -17,20 +17,20 @@ import type { EditorView } from 'prosemirror-view';
 import { openPromptDialog } from '../components/AppDialog';
 import { getMessages } from '../i18n';
 import { markdownSchema } from '../markdown/schema';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
-import type { MenuAction } from '../types';
+import type { ImageAssetOptions, Locale } from '../types';
 
 const nodes = markdownSchema.nodes;
 const marks = markdownSchema.marks;
 
-export {
-  addRowAfter as addTableRowAfter,
-  deleteRow as deleteTableRow,
-  addColumnAfter as addTableColAfter,
-  deleteColumn as deleteTableCol,
-  deleteTable as deleteTableCmd,
-};
+export const tableActions = [
+  { label: 'addRow', command: addRowAfter },
+  { label: 'deleteRow', command: deleteRow },
+  { label: 'addCol', command: addColumnAfter },
+  { label: 'deleteCol', command: deleteColumn },
+  { label: 'deleteTable', command: deleteTable },
+] as const;
 
 export interface ActiveTableInfo {
   pos: number;
@@ -72,7 +72,7 @@ export function setTableColAlign(align: 'left' | 'center' | 'right' | null): Com
   };
 }
 
-export function toggleTaskList(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+function toggleTaskList(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   const taskList = nodes.task_list;
   const taskItem = nodes.task_item;
   const { $from } = state.selection;
@@ -98,7 +98,7 @@ export function toggleTaskList(state: EditorState, dispatch?: (tr: Transaction) 
 
 function togglePlainList(listName: 'bullet_list' | 'ordered_list'): Command {
   return (state, dispatch) => {
-    const listType = listName === 'ordered_list' ? nodes.ordered_list : nodes.bullet_list;
+    const listType = nodes[listName];
     const listItem = nodes.list_item;
     const { $from } = state.selection;
     for (let depth = $from.depth; depth > 0; depth -= 1) {
@@ -114,7 +114,7 @@ function togglePlainList(listName: 'bullet_list' | 'ordered_list'): Command {
   };
 }
 
-export function adjustHeadingLevel(delta: 1 | -1): Command {
+function adjustHeadingLevel(delta: 1 | -1): Command {
   return (state, dispatch) => {
     const heading = nodes.heading;
     const paragraph = nodes.paragraph;
@@ -239,50 +239,46 @@ export function findLinkMark(
   return { from, to, href, title };
 }
 
-function insertImage(
-  _state: EditorState,
-  dispatch?: (tr: Transaction) => void,
-  view?: EditorView,
-): boolean {
-  if (!dispatch || !view) return true;
+export function imageAssetOptions(): ImageAssetOptions {
+  const { filePath, preferences } = useAppStore.getState();
+  return {
+    docPath: filePath,
+    action: preferences.imageInsertAction,
+    customFolder: preferences.imageCustomFolder,
+    useRelativePath: preferences.imageUseRelativePath,
+    addDotSlash: preferences.imageAddDotSlash,
+  };
+}
+
+export function showImageError(error: unknown, locale: Locale) {
+  const raw = error instanceof Error ? error.message : String(error);
+  useAppStore
+    .getState()
+    .showToast(
+      raw === 'Please save the document first.' ? getMessages(locale).imageSaveDocFirst : raw,
+    );
+}
+
+async function insertImage(view: EditorView) {
   if (fsBridge.isTauri()) {
-    void (async () => {
-      try {
-        const sourcePath = await fsBridge.openImageDialog();
-        if (!sourcePath) return;
-        const { filePath, preferences } = useAppStore.getState();
-        const src = await fsBridge.copyImageAsset(
-          {
-            docPath: filePath,
-            action: preferences.imageInsertAction,
-            customFolder: preferences.imageCustomFolder,
-            useRelativePath: preferences.imageUseRelativePath,
-            addDotSlash: preferences.imageAddDotSlash,
-          },
-          sourcePath,
-        );
-        view.dispatch(
-          view.state.tr.replaceSelectionWith(nodes.image.create({ src })).scrollIntoView(),
-        );
-      } catch (error: unknown) {
-        const raw = error instanceof Error ? error.message : String(error);
-        const { locale, showToast } = useAppStore.getState();
-        showToast(
-          raw === 'Please save the document first.' ? getMessages(locale).imageSaveDocFirst : raw,
-        );
-      }
-    })();
-    return true;
+    try {
+      const sourcePath = await fsBridge.openImageDialog();
+      if (!sourcePath) return;
+      const src = await fsBridge.copyImageAsset(imageAssetOptions(), sourcePath);
+      view.dispatch(
+        view.state.tr.replaceSelectionWith(nodes.image.create({ src })).scrollIntoView(),
+      );
+    } catch (error) {
+      showImageError(error, useAppStore.getState().locale);
+    }
+    return;
   }
-  void (async () => {
-    const m = getMessages(useAppStore.getState().locale);
-    const src = await openPromptDialog(m.promptImageUrl);
-    if (!src?.trim()) return;
-    const alt = await openPromptDialog(m.promptImageAlt);
-    const image = nodes.image.create({ src: src.trim(), alt: alt ? alt : null });
-    view.dispatch(view.state.tr.replaceSelectionWith(image).scrollIntoView());
-  })();
-  return true;
+  const m = getMessages(useAppStore.getState().locale);
+  const src = (await openPromptDialog(m.promptImageUrl))?.trim();
+  if (!src) return;
+  const alt = await openPromptDialog(m.promptImageAlt);
+  const image = nodes.image.create({ src, alt: alt || null });
+  view.dispatch(view.state.tr.replaceSelectionWith(image).scrollIntoView());
 }
 
 function clearMarks(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
@@ -294,68 +290,42 @@ function clearMarks(state: EditorState, dispatch?: (tr: Transaction) => void): b
   return true;
 }
 
-function menuCommand(action: MenuAction): Command | null {
-  switch (action) {
-    case 'edit:undo':
-      return undo;
-    case 'edit:redo':
-      return redo;
-    case 'para:h1':
-      return setBlockType(nodes.heading, { level: 1 });
-    case 'para:h2':
-      return setBlockType(nodes.heading, { level: 2 });
-    case 'para:h3':
-      return setBlockType(nodes.heading, { level: 3 });
-    case 'para:h4':
-      return setBlockType(nodes.heading, { level: 4 });
-    case 'para:h5':
-      return setBlockType(nodes.heading, { level: 5 });
-    case 'para:h6':
-      return setBlockType(nodes.heading, { level: 6 });
-    case 'para:paragraph':
-      return setBlockType(nodes.paragraph);
-    case 'para:heading-up':
-      return adjustHeadingLevel(-1);
-    case 'para:heading-down':
-      return adjustHeadingLevel(1);
-    case 'para:blockquote':
-      return toggleBlockquote;
-    case 'para:bullet-list':
-      return togglePlainList('bullet_list');
-    case 'para:ordered-list':
-      return togglePlainList('ordered_list');
-    case 'para:task-list':
-      return toggleTaskList;
-    case 'para:code-block':
-      return toggleCodeBlock;
-    case 'para:table':
-      return insertTable;
-    case 'para:hr':
-      return insertHorizontalRule;
-    case 'fmt:strong':
-      return toggleMark(marks.strong);
-    case 'fmt:em':
-      return toggleMark(marks.em);
-    case 'fmt:underline':
-      return toggleMark(marks.underline);
-    case 'fmt:code':
-      return toggleMark(marks.code);
-    case 'fmt:strike':
-      return toggleMark(marks.strike);
-    case 'fmt:highlight':
-      return toggleMark(marks.highlight);
-    case 'fmt:link':
-      return insertLink;
-    case 'fmt:image':
-      return insertImage;
-    case 'fmt:clear':
-      return clearMarks;
-    default:
-      return null;
-  }
-}
+export const editorCommands = {
+  'edit:undo': undo,
+  'edit:redo': redo,
+  'para:h1': setBlockType(nodes.heading, { level: 1 }),
+  'para:h2': setBlockType(nodes.heading, { level: 2 }),
+  'para:h3': setBlockType(nodes.heading, { level: 3 }),
+  'para:h4': setBlockType(nodes.heading, { level: 4 }),
+  'para:h5': setBlockType(nodes.heading, { level: 5 }),
+  'para:h6': setBlockType(nodes.heading, { level: 6 }),
+  'para:paragraph': setBlockType(nodes.paragraph),
+  'para:heading-up': adjustHeadingLevel(-1),
+  'para:heading-down': adjustHeadingLevel(1),
+  'para:blockquote': toggleBlockquote,
+  'para:bullet-list': togglePlainList('bullet_list'),
+  'para:ordered-list': togglePlainList('ordered_list'),
+  'para:task-list': toggleTaskList,
+  'para:code-block': toggleCodeBlock,
+  'para:table': insertTable,
+  'para:hr': insertHorizontalRule,
+  'fmt:strong': toggleMark(marks.strong),
+  'fmt:em': toggleMark(marks.em),
+  'fmt:underline': toggleMark(marks.underline),
+  'fmt:code': toggleMark(marks.code),
+  'fmt:strike': toggleMark(marks.strike),
+  'fmt:highlight': toggleMark(marks.highlight),
+  'fmt:link': insertLink,
+  'fmt:image': (_state, dispatch, view) => {
+    if (dispatch && view) void insertImage(view);
+    return true;
+  },
+  'fmt:clear': clearMarks,
+} satisfies Record<string, Command>;
 
-export function executeMenuAction(view: EditorView, action: MenuAction): boolean {
-  const command = menuCommand(action);
-  return command ? command(view.state, view.dispatch, view) : false;
+export type EditorAction = keyof typeof editorCommands;
+
+export function executeMenuAction(view: EditorView, action: EditorAction): boolean {
+  const command: Command = editorCommands[action];
+  return command(view.state, view.dispatch, view);
 }

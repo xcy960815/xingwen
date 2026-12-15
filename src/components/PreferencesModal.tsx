@@ -1,28 +1,12 @@
 import { useState } from 'react';
 import { getMessages } from '../i18n';
 import { useAppStore } from '../store/appStore';
-import type { ImageInsertAction, ThemeName } from '../types';
+import { THEMES, IMAGE_ACTIONS } from '../types';
+import { themeColors } from '../themes';
 import { Modal } from './ui/Dialog';
 import { Select } from './ui/Select';
 import { Slider } from './ui/Slider';
 import { Switch } from './ui/Switch';
-
-const IMAGE_ACTIONS: readonly ImageInsertAction[] = [
-  'none',
-  'copy-current',
-  'copy-assets',
-  'copy-filename-assets',
-  'copy-custom',
-];
-
-const THEME_CARDS: { id: ThemeName; bg: string; accent: string }[] = [
-  { id: 'github', bg: '#ffffff', accent: '#0969da' },
-  { id: 'night', bg: '#282c34', accent: '#61afef' },
-  { id: 'newsprint', bg: '#f3f2ee', accent: '#9a3412' },
-  { id: 'gothic', bg: '#fcfcfc', accent: '#2f6f8f' },
-  { id: 'pixyll', bg: '#ffffff', accent: '#1a60c6' },
-  { id: 'whitey', bg: '#fafaf8', accent: '#4a6fa5' },
-];
 
 export function PreferencesModal() {
   const preferencesOpen = useAppStore((state) => state.preferencesOpen);
@@ -43,14 +27,34 @@ export function PreferencesModal() {
   const checkForUpdates = useAppStore((state) => state.checkForUpdates);
   const m = getMessages(locale);
   const [section, setSection] = useState<'general' | 'appearance' | 'editor' | 'image'>('general');
-  const themeNames: Record<ThemeName, string> = {
-    github: m.themeGithub,
-    night: m.themeNight,
-    newsprint: m.themeNewsprint,
-    gothic: m.themeGothic,
-    pixyll: m.themePixyll,
-    whitey: m.themeWhitey,
-  };
+  const themeOptions = THEMES.map((value) => ({ value, label: m.themes[value] }));
+  const toggle = (
+    key:
+      | 'autoSave'
+      | 'autoReload'
+      | 'checkUpdatesOnStartup'
+      | 'followSystemTheme'
+      | 'imageUseRelativePath'
+      | 'imageAddDotSlash',
+  ) => (
+    <div className="flex items-center justify-between gap-4 text-[13px]">
+      <span>{m[key]}</span>
+      <Switch
+        checked={preferences[key]}
+        onCheckedChange={(checked) => updatePreferences({ [key]: checked })}
+      />
+    </div>
+  );
+  const choice = (label: string, selected: boolean, onClick: () => void) => (
+    <button
+      type="button"
+      className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
+      aria-pressed={selected}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <Modal
@@ -61,34 +65,23 @@ export function PreferencesModal() {
       contentClassName="flex w-185 max-w-[calc(100vw-48px)] h-130 max-h-[calc(100vh-72px)] overflow-hidden"
     >
       <nav className="flex flex-col gap-0.5 w-37 shrink-0 py-3 px-2 bg-sidebar border-r border-border">
-        <button
-          type="button"
-          className={`py-1.75 px-2.5 rounded-md text-[13px] text-left${section === 'general' ? ' bg-active-bg text-accent' : ' text-muted hover:bg-hover hover:text-fg'}`}
-          onClick={() => setSection('general')}
-        >
-          {m.prefsGeneral}
-        </button>
-        <button
-          type="button"
-          className={`py-1.75 px-2.5 rounded-md text-[13px] text-left${section === 'appearance' ? ' bg-active-bg text-accent' : ' text-muted hover:bg-hover hover:text-fg'}`}
-          onClick={() => setSection('appearance')}
-        >
-          {m.prefsAppearance}
-        </button>
-        <button
-          type="button"
-          className={`py-1.75 px-2.5 rounded-md text-[13px] text-left${section === 'editor' ? ' bg-active-bg text-accent' : ' text-muted hover:bg-hover hover:text-fg'}`}
-          onClick={() => setSection('editor')}
-        >
-          {m.prefsEditor}
-        </button>
-        <button
-          type="button"
-          className={`py-1.75 px-2.5 rounded-md text-[13px] text-left${section === 'image' ? ' bg-active-bg text-accent' : ' text-muted hover:bg-hover hover:text-fg'}`}
-          onClick={() => setSection('image')}
-        >
-          {m.prefsImage}
-        </button>
+        {(
+          [
+            ['general', m.prefsGeneral],
+            ['appearance', m.prefsAppearance],
+            ['editor', m.prefsEditor],
+            ['image', m.prefsImage],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`py-1.75 px-2.5 rounded-md text-[13px] text-left${section === id ? ' bg-active-bg text-accent' : ' text-muted hover:bg-hover hover:text-fg'}`}
+            onClick={() => setSection(id)}
+          >
+            {label}
+          </button>
+        ))}
       </nav>
       <div className="flex-1 min-w-0 overflow-y-auto pt-4.5 px-5.5 pb-6 flex flex-col gap-3">
         {section === 'general' ? (
@@ -105,27 +98,9 @@ export function PreferencesModal() {
                 ]}
               />
             </div>
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.autoSave}</span>
-              <Switch
-                checked={preferences.autoSave}
-                onCheckedChange={(checked) => updatePreferences({ autoSave: checked })}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.autoReload}</span>
-              <Switch
-                checked={preferences.autoReload}
-                onCheckedChange={(checked) => updatePreferences({ autoReload: checked })}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.checkUpdatesOnStartup}</span>
-              <Switch
-                checked={preferences.checkUpdatesOnStartup}
-                onCheckedChange={(checked) => updatePreferences({ checkUpdatesOnStartup: checked })}
-              />
-            </div>
+            {toggle('autoSave')}
+            {toggle('autoReload')}
+            {toggle('checkUpdatesOnStartup')}
             <div className="flex items-center justify-between gap-4 text-[13px]">
               <span>{m.checkForUpdates}</span>
               <button
@@ -141,60 +116,39 @@ export function PreferencesModal() {
         ) : null}
         {section === 'appearance' ? (
           <>
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.followSystemTheme}</span>
-              <Switch
-                checked={preferences.followSystemTheme}
-                onCheckedChange={(checked) => updatePreferences({ followSystemTheme: checked })}
-              />
-            </div>
+            {toggle('followSystemTheme')}
             {preferences.followSystemTheme ? (
-              <>
-                <div className="flex items-center justify-between gap-4 text-[13px]">
-                  <span>{m.lightTheme}</span>
+              (['lightTheme', 'darkTheme'] as const).map((key) => (
+                <div key={key} className="flex items-center justify-between gap-4 text-[13px]">
+                  <span>{m[key]}</span>
                   <Select
                     triggerClassName="min-w-45"
-                    value={preferences.lightTheme}
+                    value={preferences[key]}
+                    options={themeOptions}
                     onValueChange={(value) => {
-                      const next = THEME_CARDS.find((card) => card.id === value)?.id;
-                      if (next) updatePreferences({ lightTheme: next });
+                      const next = THEMES.find((theme) => theme === value);
+                      if (next) updatePreferences({ [key]: next });
                     }}
-                    options={THEME_CARDS.map((card) => ({
-                      value: card.id,
-                      label: themeNames[card.id],
-                    }))}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-4 text-[13px]">
-                  <span>{m.darkTheme}</span>
-                  <Select
-                    triggerClassName="min-w-45"
-                    value={preferences.darkTheme}
-                    onValueChange={(value) => {
-                      const next = THEME_CARDS.find((card) => card.id === value)?.id;
-                      if (next) updatePreferences({ darkTheme: next });
-                    }}
-                    options={THEME_CARDS.map((card) => ({
-                      value: card.id,
-                      label: themeNames[card.id],
-                    }))}
-                  />
-                </div>
-              </>
+              ))
             ) : (
               <div className="grid grid-cols-3 gap-2">
-                {THEME_CARDS.map((card) => (
+                {THEMES.map((id) => (
                   <button
                     type="button"
-                    key={card.id}
-                    className={`flex flex-col gap-2 p-2 border rounded-lg text-left text-xs text-fg${theme === card.id ? ' border-accent bg-active-bg' : ' border-border hover:bg-hover'}`}
-                    onClick={() => setTheme(card.id)}
+                    key={id}
+                    className={`flex flex-col gap-2 p-2 border rounded-lg text-left text-xs text-fg${theme === id ? ' border-accent bg-active-bg' : ' border-border hover:bg-hover'}`}
+                    onClick={() => setTheme(id)}
                   >
                     <span
                       className="block h-10 rounded-[5px] border border-border"
-                      style={{ background: card.bg, boxShadow: `inset 0 -4px 0 ${card.accent}` }}
+                      style={{
+                        background: themeColors[id].bg,
+                        boxShadow: `inset 0 -4px 0 ${themeColors[id].accent}`,
+                      }}
                     />
-                    {themeNames[card.id]}
+                    {m.themes[id]}
                   </button>
                 ))}
               </div>
@@ -202,26 +156,12 @@ export function PreferencesModal() {
             <label className="flex items-center justify-between gap-4 text-[13px]">
               <span>{m.fontSize}</span>
               <span className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
-                  aria-pressed={preferences.fontSize === 0}
-                  onClick={() => updatePreferences({ fontSize: 0 })}
-                >
-                  {m.fontSizeThemeDefault}
-                </button>
-                <button
-                  type="button"
-                  className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
-                  aria-pressed={preferences.fontSize !== 0}
-                  onClick={() =>
-                    updatePreferences({
-                      fontSize: preferences.fontSize === 0 ? 16 : preferences.fontSize,
-                    })
-                  }
-                >
-                  {m.fontSizeCustom}
-                </button>
+                {choice(m.fontSizeThemeDefault, preferences.fontSize === 0, () =>
+                  updatePreferences({ fontSize: 0 }),
+                )}
+                {choice(m.fontSizeCustom, preferences.fontSize !== 0, () =>
+                  updatePreferences({ fontSize: preferences.fontSize || 16 }),
+                )}
               </span>
             </label>
             {preferences.fontSize !== 0 ? (
@@ -264,22 +204,8 @@ export function PreferencesModal() {
             <div className="flex items-center justify-between gap-4 text-[13px]">
               <span>{m.prefsEditorMode}</span>
               <span className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
-                  aria-pressed={editorMode === 'wysiwyg'}
-                  onClick={() => setEditorMode('wysiwyg')}
-                >
-                  {m.wysiwygMode}
-                </button>
-                <button
-                  type="button"
-                  className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
-                  aria-pressed={editorMode === 'source'}
-                  onClick={() => setEditorMode('source')}
-                >
-                  {m.sourceCodeMode}
-                </button>
+                {choice(m.wysiwygMode, editorMode === 'wysiwyg', () => setEditorMode('wysiwyg'))}
+                {choice(m.sourceCodeMode, editorMode === 'source', () => setEditorMode('source'))}
               </span>
             </div>
           </>
@@ -317,20 +243,8 @@ export function PreferencesModal() {
                 <p className="m-0 text-xs/normal text-muted">{m.imageCustomFolderHint}</p>
               </>
             ) : null}
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.imageUseRelativePath}</span>
-              <Switch
-                checked={preferences.imageUseRelativePath}
-                onCheckedChange={(checked) => updatePreferences({ imageUseRelativePath: checked })}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 text-[13px]">
-              <span>{m.imageAddDotSlash}</span>
-              <Switch
-                checked={preferences.imageAddDotSlash}
-                onCheckedChange={(checked) => updatePreferences({ imageAddDotSlash: checked })}
-              />
-            </div>
+            {toggle('imageUseRelativePath')}
+            {toggle('imageAddDotSlash')}
           </>
         ) : null}
       </div>

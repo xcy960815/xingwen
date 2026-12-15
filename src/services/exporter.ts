@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import type { ThemeName } from '../types';
-import { fsBridge } from './fsBridge';
+import * as fsBridge from './fsBridge';
 
 const md = new MarkdownIt({ html: true, linkify: true, breaks: true }).enable([
   'table',

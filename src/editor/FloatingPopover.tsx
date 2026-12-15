@@ -4,7 +4,7 @@ import { NodeSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { getMessages } from '../i18n';
 import { markdownSchema } from '../markdown/schema';
-import { fsBridge } from '../services/fsBridge';
+import * as fsBridge from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 import { findLinkMark } from './commands';
 

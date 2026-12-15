@@ -3,523 +3,296 @@ use std::path::Path;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-fn add_items<R: Runtime>(
-    submenu: &Submenu<R>,
+pub fn build_menu<R: Runtime>(
     app: &AppHandle<R>,
-    items: &[(&str, &str, Option<&str>)],
-) -> tauri::Result<()> {
-    for (id, text, accelerator) in items {
-        let item = MenuItem::with_id(app, id, text, true, *accelerator)?;
-        submenu.append(&item)?;
-    }
-    Ok(())
-}
-
-pub fn build_menu<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
     locale: &str,
     recent_files: &[String],
     recent_folders: &[String],
 ) -> tauri::Result<Menu<R>> {
     let zh = locale != "en";
     let menu = Menu::new(app)?;
+    let label = |cn: &'static str, en: &'static str| if zh { cn } else { en };
+    let submenu = |cn, en| Submenu::new(app, label(cn, en), true);
+    let item = |parent: &Submenu<R>, id: &str, text: &str, shortcut: Option<&str>| {
+        parent.append(&MenuItem::with_id(app, id, text, true, shortcut)?)
+    };
+    let shortcut = |parent: &Submenu<R>, id, cn, en, key: &str| {
+        let accelerator = format!("CmdOrCtrl+{key}");
+        item(parent, id, label(cn, en), Some(&accelerator))
+    };
+    let separator = |parent: &Submenu<R>| parent.append(&PredefinedMenuItem::separator(app)?);
 
     #[cfg(target_os = "macos")]
     {
         let app_submenu = Submenu::new(app, "App", true)?;
         app_submenu.append(&PredefinedMenuItem::about(app, None, None)?)?;
-        app_submenu.append(&PredefinedMenuItem::separator(app)?)?;
-        add_items(
+        separator(&app_submenu)?;
+        shortcut(
             &app_submenu,
-            app,
-            &[
-                (
-                    "app:preferences",
-                    if zh { "偏好设置…" } else { "Preferences..." },
-                    Some("CmdOrCtrl+,"),
-                ),
-                (
-                    "app:check-update",
-                    if zh { "检查更新…" } else { "Check for Updates..." },
-                    None,
-                ),
-            ],
+            "app:preferences",
+            "偏好设置…",
+            "Preferences...",
+            ",",
         )?;
-        app_submenu.append(&PredefinedMenuItem::separator(app)?)?;
+        item(
+            &app_submenu,
+            "app:check-update",
+            label("检查更新…", "Check for Updates..."),
+            None,
+        )?;
+        separator(&app_submenu)?;
         app_submenu.append(&PredefinedMenuItem::quit(app, None)?)?;
         menu.append(&app_submenu)?;
     }
 
-    let file = Submenu::new(app, if zh { "文件" } else { "File" }, true)?;
-    add_items(
+    let file = submenu("文件", "File")?;
+    shortcut(&file, "file:new", "新建", "New", "N")?;
+    shortcut(&file, "file:new-tab", "新建标签页", "New Tab", "T")?;
+    shortcut(
         &file,
-        app,
-        &[
-            ("file:new", if zh { "新建" } else { "New" }, Some("CmdOrCtrl+N")),
-            (
-                "file:new-tab",
-                if zh { "新建标签页" } else { "New Tab" },
-                Some("CmdOrCtrl+T"),
-            ),
-            (
-                "file:new-window",
-                if zh { "新建窗口" } else { "New Window" },
-                Some("CmdOrCtrl+Shift+N"),
-            ),
-            (
-                "file:open",
-                if zh { "打开…" } else { "Open..." },
-                Some("CmdOrCtrl+O"),
-            ),
-            (
-                "file:open-folder",
-                if zh { "打开文件夹…" } else { "Open Folder..." },
-                Some("CmdOrCtrl+Shift+O"),
-            ),
-            (
-                "file:quick-open",
-                if zh { "快速打开…" } else { "Open Quickly..." },
-                Some("CmdOrCtrl+P"),
-            ),
-        ],
+        "file:new-window",
+        "新建窗口",
+        "New Window",
+        "Shift+N",
     )?;
-    let recent = Submenu::new(app, if zh { "打开最近文件" } else { "Open Recent" }, true)?;
+    shortcut(&file, "file:open", "打开…", "Open...", "O")?;
+    shortcut(
+        &file,
+        "file:open-folder",
+        "打开文件夹…",
+        "Open Folder...",
+        "Shift+O",
+    )?;
+    shortcut(
+        &file,
+        "file:quick-open",
+        "快速打开…",
+        "Open Quickly...",
+        "P",
+    )?;
+    let recent = submenu("打开最近文件", "Open Recent")?;
     if recent_files.is_empty() && recent_folders.is_empty() {
         recent.append(&MenuItem::with_id(
             app,
             "recent:empty",
-            if zh { "空" } else { "No Recent Files" },
+            label("空", "No Recent Files"),
             false,
             None::<&str>,
         )?)?;
     } else {
-        for (i, path) in recent_files.iter().take(10).enumerate() {
-            let name = Path::new(path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.clone());
-            recent.append(&MenuItem::with_id(
-                app,
-                format!("recent:file:{i}"),
-                name,
-                true,
-                None::<&str>,
-            )?)?;
-        }
+        let add_recent = |paths: &[String], limit, kind, suffix| -> tauri::Result<()> {
+            for (i, path) in paths.iter().take(limit).enumerate() {
+                let name = Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(path);
+                item(
+                    &recent,
+                    &format!("recent:{kind}:{i}"),
+                    &format!("{name}{suffix}"),
+                    None,
+                )?;
+            }
+            Ok(())
+        };
+        add_recent(recent_files, 10, "file", "")?;
         if !recent_files.is_empty() && !recent_folders.is_empty() {
-            recent.append(&PredefinedMenuItem::separator(app)?)?;
+            separator(&recent)?;
         }
-        for (i, path) in recent_folders.iter().take(6).enumerate() {
-            let name = Path::new(path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.clone());
-            recent.append(&MenuItem::with_id(
-                app,
-                format!("recent:folder:{i}"),
-                format!("{name}/"),
-                true,
-                None::<&str>,
-            )?)?;
-        }
-        recent.append(&PredefinedMenuItem::separator(app)?)?;
-        recent.append(&MenuItem::with_id(
-            app,
+        add_recent(recent_folders, 6, "folder", "/")?;
+        separator(&recent)?;
+        item(
+            &recent,
             "recent:clear",
-            if zh { "清空历史记录" } else { "Clear Recent" },
-            true,
-            None::<&str>,
-        )?)?;
+            label("清空历史记录", "Clear Recent"),
+            None,
+        )?;
     }
     file.append(&recent)?;
-    file.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
-        &file,
-        app,
-        &[
-            ("file:save", if zh { "保存" } else { "Save" }, Some("CmdOrCtrl+S")),
-            (
-                "file:save-as",
-                if zh { "另存为…" } else { "Save As..." },
-                Some("CmdOrCtrl+Shift+S"),
-            ),
-        ],
-    )?;
-    let export = Submenu::new(app, if zh { "导出" } else { "Export" }, true)?;
-    add_items(
-        &export,
-        app,
-        &[
-            ("file:export-html", "HTML…", None),
-            ("file:export-pdf", "PDF…", None),
-        ],
-    )?;
+    separator(&file)?;
+    shortcut(&file, "file:save", "保存", "Save", "S")?;
+    shortcut(&file, "file:save-as", "另存为…", "Save As...", "Shift+S")?;
+    let export = submenu("导出", "Export")?;
+    item(&export, "file:export-html", "HTML…", None)?;
+    item(&export, "file:export-pdf", "PDF…", None)?;
     file.append(&export)?;
-    file.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    separator(&file)?;
+    item(
         &file,
-        app,
-        &[
-            (
-                "webdav:config",
-                if zh { "配置 WebDAV…" } else { "Configure WebDAV..." },
-                None,
-            ),
-            (
-                "webdav:sync",
-                if zh { "立即同步 WebDAV" } else { "Sync WebDAV Now" },
-                None,
-            ),
-        ],
+        "webdav:config",
+        label("配置 WebDAV…", "Configure WebDAV..."),
+        None,
     )?;
-    add_items(
+    item(
         &file,
-        app,
-        &[(
-            "file:close-tab",
-            if zh { "关闭标签页" } else { "Close Tab" },
-            Some("CmdOrCtrl+W"),
-        )],
+        "webdav:sync",
+        label("立即同步 WebDAV", "Sync WebDAV Now"),
+        None,
     )?;
+    shortcut(&file, "file:close-tab", "关闭标签页", "Close Tab", "W")?;
     #[cfg(not(target_os = "macos"))]
     {
-        file.append(&PredefinedMenuItem::separator(app)?)?;
-        add_items(
-            &file,
-            app,
-            &[(
-                "app:preferences",
-                if zh { "偏好设置…" } else { "Preferences..." },
-                Some("CmdOrCtrl+,"),
-            )],
-        )?;
+        separator(&file)?;
+        shortcut(&file, "app:preferences", "偏好设置…", "Preferences...", ",")?;
     }
     menu.append(&file)?;
 
-    let edit = Submenu::new(app, if zh { "编辑" } else { "Edit" }, true)?;
-    add_items(
+    let edit = submenu("编辑", "Edit")?;
+    shortcut(&edit, "edit:undo", "撤销", "Undo", "Z")?;
+    shortcut(&edit, "edit:redo", "重做", "Redo", "Shift+Z")?;
+    separator(&edit)?;
+    edit.append(&PredefinedMenuItem::cut(app, zh.then_some("剪切"))?)?;
+    edit.append(&PredefinedMenuItem::copy(app, zh.then_some("复制"))?)?;
+    edit.append(&PredefinedMenuItem::paste(app, zh.then_some("粘贴"))?)?;
+    edit.append(&PredefinedMenuItem::select_all(app, zh.then_some("全选"))?)?;
+    separator(&edit)?;
+    shortcut(&edit, "edit:find", "查找…", "Find...", "F")?;
+    shortcut(
         &edit,
-        app,
-        &[
-            (
-                "edit:undo",
-                if zh { "撤销" } else { "Undo" },
-                Some("CmdOrCtrl+Z"),
-            ),
-            (
-                "edit:redo",
-                if zh { "重做" } else { "Redo" },
-                Some("CmdOrCtrl+Shift+Z"),
-            ),
-        ],
-    )?;
-    edit.append(&PredefinedMenuItem::separator(app)?)?;
-    edit.append(&PredefinedMenuItem::cut(
-        app,
-        if zh { Some("剪切") } else { None },
-    )?)?;
-    edit.append(&PredefinedMenuItem::copy(
-        app,
-        if zh { Some("复制") } else { None },
-    )?)?;
-    edit.append(&PredefinedMenuItem::paste(
-        app,
-        if zh { Some("粘贴") } else { None },
-    )?)?;
-    edit.append(&PredefinedMenuItem::select_all(
-        app,
-        if zh { Some("全选") } else { None },
-    )?)?;
-    edit.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
-        &edit,
-        app,
-        &[
-            (
-                "edit:find",
-                if zh { "查找…" } else { "Find..." },
-                Some("CmdOrCtrl+F"),
-            ),
-            (
-                "edit:find-replace",
-                if zh { "查找和替换…" } else { "Find and Replace..." },
-                Some("CmdOrCtrl+Alt+F"),
-            ),
-        ],
+        "edit:find-replace",
+        "查找和替换…",
+        "Find and Replace...",
+        "Alt+F",
     )?;
     menu.append(&edit)?;
 
-    let paragraph = Submenu::new(app, if zh { "段落" } else { "Paragraph" }, true)?;
-    add_items(
+    let paragraph = submenu("段落", "Paragraph")?;
+    shortcut(&paragraph, "para:h1", "一级标题", "Heading 1", "1")?;
+    shortcut(&paragraph, "para:h2", "二级标题", "Heading 2", "2")?;
+    shortcut(&paragraph, "para:h3", "三级标题", "Heading 3", "3")?;
+    shortcut(&paragraph, "para:h4", "四级标题", "Heading 4", "4")?;
+    shortcut(&paragraph, "para:h5", "五级标题", "Heading 5", "5")?;
+    shortcut(&paragraph, "para:h6", "六级标题", "Heading 6", "6")?;
+    shortcut(&paragraph, "para:paragraph", "段落", "Paragraph", "0")?;
+    shortcut(
         &paragraph,
-        app,
-        &[
-            (
-                "para:h1",
-                if zh { "一级标题" } else { "Heading 1" },
-                Some("CmdOrCtrl+1"),
-            ),
-            (
-                "para:h2",
-                if zh { "二级标题" } else { "Heading 2" },
-                Some("CmdOrCtrl+2"),
-            ),
-            (
-                "para:h3",
-                if zh { "三级标题" } else { "Heading 3" },
-                Some("CmdOrCtrl+3"),
-            ),
-            (
-                "para:h4",
-                if zh { "四级标题" } else { "Heading 4" },
-                Some("CmdOrCtrl+4"),
-            ),
-            (
-                "para:h5",
-                if zh { "五级标题" } else { "Heading 5" },
-                Some("CmdOrCtrl+5"),
-            ),
-            (
-                "para:h6",
-                if zh { "六级标题" } else { "Heading 6" },
-                Some("CmdOrCtrl+6"),
-            ),
-            (
-                "para:paragraph",
-                if zh { "段落" } else { "Paragraph" },
-                Some("CmdOrCtrl+0"),
-            ),
-            (
-                "para:heading-up",
-                if zh { "提升标题级别" } else { "Increase Heading Level" },
-                Some("CmdOrCtrl+="),
-            ),
-            (
-                "para:heading-down",
-                if zh { "降低标题级别" } else { "Decrease Heading Level" },
-                Some("CmdOrCtrl+-"),
-            ),
-        ],
+        "para:heading-up",
+        "提升标题级别",
+        "Increase Heading Level",
+        "=",
     )?;
-    paragraph.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    shortcut(
         &paragraph,
-        app,
-        &[
-            (
-                "para:table",
-                if zh { "表格" } else { "Table" },
-                Some("CmdOrCtrl+Alt+T"),
-            ),
-            (
-                "para:code-block",
-                if zh { "代码块" } else { "Code Fences" },
-                Some("CmdOrCtrl+Alt+C"),
-            ),
-            (
-                "para:blockquote",
-                if zh { "引用" } else { "Quote" },
-                Some("CmdOrCtrl+Alt+Q"),
-            ),
-        ],
+        "para:heading-down",
+        "降低标题级别",
+        "Decrease Heading Level",
+        "-",
     )?;
-    paragraph.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    separator(&paragraph)?;
+    shortcut(&paragraph, "para:table", "表格", "Table", "Alt+T")?;
+    shortcut(
         &paragraph,
-        app,
-        &[
-            (
-                "para:ordered-list",
-                if zh { "有序列表" } else { "Ordered List" },
-                Some("CmdOrCtrl+Alt+O"),
-            ),
-            (
-                "para:bullet-list",
-                if zh { "无序列表" } else { "Unordered List" },
-                Some("CmdOrCtrl+Alt+U"),
-            ),
-            (
-                "para:task-list",
-                if zh { "任务列表" } else { "Task List" },
-                Some("CmdOrCtrl+Alt+X"),
-            ),
-        ],
+        "para:code-block",
+        "代码块",
+        "Code Fences",
+        "Alt+C",
     )?;
-    paragraph.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    shortcut(&paragraph, "para:blockquote", "引用", "Quote", "Alt+Q")?;
+    separator(&paragraph)?;
+    shortcut(
         &paragraph,
-        app,
-        &[(
-            "para:hr",
-            if zh { "水平分割线" } else { "Horizontal Line" },
-            None,
-        )],
+        "para:ordered-list",
+        "有序列表",
+        "Ordered List",
+        "Alt+O",
+    )?;
+    shortcut(
+        &paragraph,
+        "para:bullet-list",
+        "无序列表",
+        "Unordered List",
+        "Alt+U",
+    )?;
+    shortcut(
+        &paragraph,
+        "para:task-list",
+        "任务列表",
+        "Task List",
+        "Alt+X",
+    )?;
+    separator(&paragraph)?;
+    item(
+        &paragraph,
+        "para:hr",
+        label("水平分割线", "Horizontal Line"),
+        None,
     )?;
     menu.append(&paragraph)?;
 
-    let format = Submenu::new(app, if zh { "格式" } else { "Format" }, true)?;
-    add_items(
-        &format,
-        app,
-        &[
-            (
-                "fmt:strong",
-                if zh { "加粗" } else { "Strong" },
-                Some("CmdOrCtrl+B"),
-            ),
-            (
-                "fmt:em",
-                if zh { "斜体" } else { "Emphasis" },
-                Some("CmdOrCtrl+I"),
-            ),
-            (
-                "fmt:underline",
-                if zh { "下划线" } else { "Underline" },
-                Some("CmdOrCtrl+U"),
-            ),
-            (
-                "fmt:code",
-                if zh { "代码" } else { "Code" },
-                Some("CmdOrCtrl+`"),
-            ),
-            (
-                "fmt:strike",
-                if zh { "删除线" } else { "Strike" },
-                Some("CmdOrCtrl+Shift+X"),
-            ),
-            (
-                "fmt:highlight",
-                if zh { "高亮" } else { "Highlight" },
-                None,
-            ),
-        ],
-    )?;
-    format.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
-        &format,
-        app,
-        &[
-            (
-                "fmt:link",
-                if zh { "超链接" } else { "Hyperlink" },
-                Some("CmdOrCtrl+K"),
-            ),
-            ("fmt:image", if zh { "图像" } else { "Image" }, None),
-        ],
-    )?;
-    format.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
-        &format,
-        app,
-        &[(
-            "fmt:clear",
-            if zh { "清除样式" } else { "Clear Format" },
-            Some("CmdOrCtrl+\\"),
-        )],
-    )?;
+    let format = submenu("格式", "Format")?;
+    shortcut(&format, "fmt:strong", "加粗", "Strong", "B")?;
+    shortcut(&format, "fmt:em", "斜体", "Emphasis", "I")?;
+    shortcut(&format, "fmt:underline", "下划线", "Underline", "U")?;
+    shortcut(&format, "fmt:code", "代码", "Code", "`")?;
+    shortcut(&format, "fmt:strike", "删除线", "Strike", "Shift+X")?;
+    item(&format, "fmt:highlight", label("高亮", "Highlight"), None)?;
+    separator(&format)?;
+    shortcut(&format, "fmt:link", "超链接", "Hyperlink", "K")?;
+    item(&format, "fmt:image", label("图像", "Image"), None)?;
+    separator(&format)?;
+    shortcut(&format, "fmt:clear", "清除样式", "Clear Format", "\\")?;
     menu.append(&format)?;
 
-    let view = Submenu::new(app, if zh { "视图" } else { "View" }, true)?;
-    add_items(
+    let view = submenu("视图", "View")?;
+    shortcut(
         &view,
-        app,
-        &[
-            (
-                "view:toggle-sidebar",
-                if zh { "显示/隐藏侧边栏" } else { "Toggle Sidebar" },
-                Some("CmdOrCtrl+Shift+L"),
-            ),
-            ("view:outline", if zh { "大纲" } else { "Outline" }, None),
-            ("view:files", if zh { "文件树" } else { "File Tree" }, None),
-            (
-                "view:search",
-                if zh { "搜索" } else { "Search" },
-                Some("CmdOrCtrl+Shift+F"),
-            ),
-        ],
+        "view:toggle-sidebar",
+        "显示/隐藏侧边栏",
+        "Toggle Sidebar",
+        "Shift+L",
     )?;
-    view.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    item(&view, "view:outline", label("大纲", "Outline"), None)?;
+    item(&view, "view:files", label("文件树", "File Tree"), None)?;
+    shortcut(&view, "view:search", "搜索", "Search", "Shift+F")?;
+    separator(&view)?;
+    shortcut(
         &view,
-        app,
-        &[
-            (
-                "view:source-mode",
-                if zh { "源代码模式" } else { "Source Code Mode" },
-                Some("CmdOrCtrl+/"),
-            ),
-            (
-                "view:focus-mode",
-                if zh { "专注模式" } else { "Focus Mode" },
-                Some("F8"),
-            ),
-            (
-                "view:typewriter-mode",
-                if zh { "打字机模式" } else { "Typewriter Mode" },
-                Some("F9"),
-            ),
-        ],
+        "view:source-mode",
+        "源代码模式",
+        "Source Code Mode",
+        "/",
     )?;
-    view.append(&PredefinedMenuItem::separator(app)?)?;
-    add_items(
+    item(
         &view,
-        app,
-        &[
-            (
-                "view:zoom-reset",
-                if zh { "实际大小" } else { "Actual Size" },
-                Some("CmdOrCtrl+Shift+0"),
-            ),
-            (
-                "view:zoom-in",
-                if zh { "放大" } else { "Zoom In" },
-                Some("CmdOrCtrl+Shift+="),
-            ),
-            (
-                "view:zoom-out",
-                if zh { "缩小" } else { "Zoom Out" },
-                Some("CmdOrCtrl+Shift+-"),
-            ),
-        ],
+        "view:focus-mode",
+        label("专注模式", "Focus Mode"),
+        Some("F8"),
     )?;
+    item(
+        &view,
+        "view:typewriter-mode",
+        label("打字机模式", "Typewriter Mode"),
+        Some("F9"),
+    )?;
+    separator(&view)?;
+    shortcut(
+        &view,
+        "view:zoom-reset",
+        "实际大小",
+        "Actual Size",
+        "Shift+0",
+    )?;
+    shortcut(&view, "view:zoom-in", "放大", "Zoom In", "Shift+=")?;
+    shortcut(&view, "view:zoom-out", "缩小", "Zoom Out", "Shift+-")?;
     menu.append(&view)?;
 
-    let themes = Submenu::new(app, if zh { "主题" } else { "Themes" }, true)?;
-    add_items(
+    let themes = submenu("主题", "Themes")?;
+    item(&themes, "theme:github", "GitHub", None)?;
+    item(&themes, "theme:night", label("夜间", "Night"), None)?;
+    item(
         &themes,
-        app,
-        &[
-            ("theme:github", "GitHub", None),
-            (
-                "theme:night",
-                if zh { "夜间" } else { "Night" },
-                None,
-            ),
-            (
-                "theme:newsprint",
-                if zh { "新闻纸" } else { "Newsprint" },
-                None,
-            ),
-            (
-                "theme:gothic",
-                if zh { "哥特" } else { "Gothic" },
-                None,
-            ),
-            ("theme:pixyll", "Pixyll", None),
-            ("theme:whitey", "Whitey", None),
-        ],
+        "theme:newsprint",
+        label("新闻纸", "Newsprint"),
+        None,
     )?;
+    item(&themes, "theme:gothic", label("哥特", "Gothic"), None)?;
+    item(&themes, "theme:pixyll", "Pixyll", None)?;
+    item(&themes, "theme:whitey", "Whitey", None)?;
     menu.append(&themes)?;
 
-    let language = Submenu::new(app, if zh { "语言" } else { "Language" }, true)?;
-    add_items(
-        &language,
-        app,
-        &[
-            ("lang:zh-CN", "简体中文", None),
-            ("lang:en", "English", None),
-        ],
-    )?;
+    let language = submenu("语言", "Language")?;
+    item(&language, "lang:zh-CN", "简体中文", None)?;
+    item(&language, "lang:en", "English", None)?;
     menu.append(&language)?;
 
     Ok(menu)
@@ -527,7 +300,7 @@ pub fn build_menu<R: tauri::Runtime>(
 
 #[tauri::command]
 pub fn sync_menu(
-    app: tauri::AppHandle,
+    app: AppHandle,
     locale: String,
     recent_files: Vec<String>,
     recent_folders: Vec<String>,
@@ -538,10 +311,7 @@ pub fn sync_menu(
     Ok(())
 }
 
-pub fn handle_menu_event<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    event: tauri::menu::MenuEvent,
-) {
+pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: tauri::menu::MenuEvent) {
     if let Some(win) = app
         .webview_windows()
         .into_values()
