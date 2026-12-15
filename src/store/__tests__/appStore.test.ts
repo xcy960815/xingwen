@@ -36,21 +36,11 @@ function resetStore() {
     lastKnownMtime: null,
     externalChangePending: false,
     docVersion: 0,
-    lastScrollTop: 0,
+    scrollPositions: {},
     pendingScrollTop: null,
     lastFilePath: null,
     locale,
   });
-}
-
-function seedScrollState() {
-  useAppStore.setState({ lastScrollTop: 240, pendingScrollTop: null });
-}
-
-function expectScrollCleared() {
-  const { lastScrollTop, pendingScrollTop } = useAppStore.getState();
-  expect(lastScrollTop).toBe(0);
-  expect(pendingScrollTop).toBe(0);
 }
 
 describe('appStore scroll position', () => {
@@ -58,21 +48,16 @@ describe('appStore scroll position', () => {
     resetStore();
   });
 
-  it('openFile resets lastScrollTop and pendingScrollTop', async () => {
-    const store = useAppStore.getState();
-    seedScrollState();
-    await store.openFile('/Welcome.md');
-    expectScrollCleared();
+  it('restores saved scroll position per file across openFile, switchTab, and closeTab', async () => {
+    await useAppStore.getState().openFile('/Welcome.md');
+    useAppStore.getState().clearPendingScrollTop();
+    useAppStore.getState().setFileScrollTop('/Welcome.md', 240);
 
-    seedScrollState();
     await useAppStore.getState().openFile('/Notes/Quick Start.md', { inNewTab: true });
-    expectScrollCleared();
-  });
+    expect(useAppStore.getState().pendingScrollTop).toBe(0);
+    useAppStore.getState().clearPendingScrollTop();
+    useAppStore.getState().setFileScrollTop('/Notes/Quick Start.md', 480);
 
-  it('switchTab, newTab, newFile, and closeTab reset scroll fields', async () => {
-    const store = useAppStore.getState();
-    await store.openFile('/Welcome.md');
-    await useAppStore.getState().openFile('/Notes/Quick Start.md', { inNewTab: true });
     const { tabs } = useAppStore.getState();
     const welcomeTab = tabs.find((tab) => tab.filePath === '/Welcome.md');
     if (welcomeTab === undefined) {
@@ -80,45 +65,47 @@ describe('appStore scroll position', () => {
       return;
     }
 
-    seedScrollState();
     useAppStore.getState().switchTab(welcomeTab.id);
-    expectScrollCleared();
+    expect(useAppStore.getState().pendingScrollTop).toBe(240);
 
-    seedScrollState();
+    const quickTab = useAppStore
+      .getState()
+      .tabs.find((tab) => tab.filePath === '/Notes/Quick Start.md');
+    if (quickTab === undefined) {
+      expect.fail('missing quick start tab');
+      return;
+    }
+    useAppStore.getState().switchTab(quickTab.id);
+    expect(useAppStore.getState().pendingScrollTop).toBe(480);
+
+    await useAppStore.getState().closeTab(quickTab.id);
+    expect(useAppStore.getState().pendingScrollTop).toBe(240);
+
     useAppStore.getState().newTab();
-    expectScrollCleared();
+    expect(useAppStore.getState().pendingScrollTop).toBe(0);
 
-    seedScrollState();
     await useAppStore.getState().newFile();
-    expectScrollCleared();
-
-    await useAppStore.getState().openFile('/Welcome.md');
-    await useAppStore.getState().openFile('/Notes/Quick Start.md', { inNewTab: true });
-    const activeId = useAppStore.getState().activeTabId;
-    seedScrollState();
-    await useAppStore.getState().closeTab(activeId);
-    expectScrollCleared();
-
-    resetStore();
-    await useAppStore.getState().openFile('/Welcome.md');
-    seedScrollState();
-    await useAppStore.getState().closeTab(useAppStore.getState().activeTabId);
-    expectScrollCleared();
+    expect(useAppStore.getState().pendingScrollTop).toBe(0);
   });
 
-  it('setLastScrollTop ignores updates while pendingScrollTop is set', async () => {
+  it('setFileScrollTop ignores active file while pendingScrollTop is set, still flushes outgoing file', async () => {
     await useAppStore.getState().openFile('/Welcome.md');
-    useAppStore.setState({ pendingScrollTop: 80, lastScrollTop: 0 });
-    useAppStore.getState().setLastScrollTop(120);
-    expect(useAppStore.getState().lastScrollTop).toBe(0);
+    useAppStore.setState({ pendingScrollTop: 80 });
+    useAppStore.getState().setFileScrollTop('/Welcome.md', 120);
+    expect(useAppStore.getState().scrollPositions['/Welcome.md']).toBeUndefined();
+
+    useAppStore.getState().setFileScrollTop('/Notes/Quick Start.md', 360);
+    expect(useAppStore.getState().scrollPositions['/Notes/Quick Start.md']).toBe(360);
 
     useAppStore.getState().clearPendingScrollTop();
-    useAppStore.getState().setLastScrollTop(120);
-    expect(useAppStore.getState().lastScrollTop).toBe(120);
+    useAppStore.getState().setFileScrollTop('/Welcome.md', 120);
+    expect(useAppStore.getState().scrollPositions['/Welcome.md']).toBe(120);
 
     const raw = localStorage.getItem(PREFS_KEY);
     expect(raw).not.toBeNull();
     if (raw === null) return;
-    expect(JSON.parse(raw)).toMatchObject({ lastScrollTop: 120 });
+    expect(JSON.parse(raw)).toMatchObject({
+      scrollPositions: { '/Notes/Quick Start.md': 360, '/Welcome.md': 120 },
+    });
   });
 });

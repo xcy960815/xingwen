@@ -34,13 +34,9 @@ export function buildInputRules(): Plugin {
     new InputRule(
       pattern,
       (state, match, start, end) => {
-        const full = match[0];
-        const inner = match[1];
-        if (!full || !inner) return null;
-        const open = (full.length - inner.length) / 2;
+        const open = (match[0].length - match[1]!.length) / 2;
         const from = start + open;
-        const to = from + inner.length;
-        if (to > end) return null;
+        const to = from + match[1]!.length;
         const tr = state.tr.addMark(from, to, markType.create());
         if (to < end) tr.delete(to, end);
         tr.delete(start, from);
@@ -52,26 +48,23 @@ export function buildInputRules(): Plugin {
 
   return inputRules({
     rules: [
-      textblockTypeInputRule(/^(#{1,6})\s$/, nodes.heading, (match) => {
-        const hashes = match[1];
-        return hashes ? { level: hashes.length } : null;
-      }),
+      textblockTypeInputRule(/^(#{1,6})\s$/, nodes.heading, (match) => ({
+        level: match[1]!.length,
+      })),
       wrappingInputRule(/^>\s$/, nodes.blockquote),
       wrappingInputRule(/^[-*+]\s$/, nodes.bullet_list),
-      wrappingInputRule(/^(\d+)\.\s$/, nodes.ordered_list, (match) => {
-        const order = match[1];
-        return order ? { order: +order } : null;
-      }),
+      wrappingInputRule(/^(\d+)\.\s$/, nodes.ordered_list, (match) => ({
+        order: +match[1]!,
+      })),
       new InputRule(/^-\s\[([ xX])\]\s$/, (state, match, start, end) => {
         const range = loneParagraph(state, start, end);
-        const flag = match[1];
-        if (
-          !range ||
-          !flag ||
-          !range.parent.canReplaceWith(range.index, range.index + 1, nodes.task_list)
-        )
+        if (!range || !range.parent.canReplaceWith(range.index, range.index + 1, nodes.task_list)) {
           return null;
-        const item = nodes.task_item.create({ checked: flag !== ' ' }, nodes.paragraph.create());
+        }
+        const item = nodes.task_item.create(
+          { checked: match[1]! !== ' ' },
+          nodes.paragraph.create(),
+        );
         const tr = state.tr.replaceWith(range.from, range.to, nodes.task_list.create(null, item));
         tr.setSelection(TextSelection.near(tr.doc.resolve(range.from + 1), 1));
         return tr;
@@ -79,13 +72,10 @@ export function buildInputRules(): Plugin {
       textblockTypeInputRule(/^```([a-zA-Z0-9_+-]*)\s$/, nodes.code_block, (match) => ({
         language: match[1] ?? '',
       })),
-      new InputRule(/^(?:---|___|\*\*\*)\s$/, (state, match, start, end) => {
-        if (!match[0]) return null;
+      new InputRule(/^(?:---|___|\*\*\*)\s$/, (state, _match, start, end) => {
         const range = loneParagraph(state, start, end);
         if (!range) return null;
-        const hr = nodes.horizontal_rule.create();
-        const paragraph = nodes.paragraph.create();
-        const fragment = Fragment.from([hr, paragraph]);
+        const fragment = Fragment.from([nodes.horizontal_rule.create(), nodes.paragraph.create()]);
         if (!range.parent.canReplace(range.index, range.index + 1, fragment)) return null;
         const tr = state.tr.replaceWith(range.from, range.to, fragment);
         tr.setSelection(TextSelection.near(tr.doc.resolve(range.from + 1), 1));

@@ -6,81 +6,9 @@ import { exportHtmlFile, exportPdfFile } from '../services/exporter';
 import { useAppStore } from '../store/appStore';
 import { fsBridge } from '../services/fsBridge';
 
-function isMenuAction(value: string): value is MenuAction {
-  if (/^recent:(?:file|folder):\d+$/.test(value)) return true;
-  switch (value) {
-    case 'file:new':
-    case 'file:new-tab':
-    case 'file:close-tab':
-    case 'file:new-window':
-    case 'file:open':
-    case 'file:open-folder':
-    case 'file:save':
-    case 'file:save-as':
-    case 'file:quick-open':
-    case 'file:export-html':
-    case 'file:export-pdf':
-    case 'recent:clear':
-    case 'edit:undo':
-    case 'edit:redo':
-    case 'edit:find':
-    case 'edit:find-replace':
-    case 'para:h1':
-    case 'para:h2':
-    case 'para:h3':
-    case 'para:h4':
-    case 'para:h5':
-    case 'para:h6':
-    case 'para:paragraph':
-    case 'para:heading-up':
-    case 'para:heading-down':
-    case 'para:blockquote':
-    case 'para:bullet-list':
-    case 'para:ordered-list':
-    case 'para:task-list':
-    case 'para:code-block':
-    case 'para:table':
-    case 'para:hr':
-    case 'fmt:strong':
-    case 'fmt:em':
-    case 'fmt:underline':
-    case 'fmt:code':
-    case 'fmt:strike':
-    case 'fmt:highlight':
-    case 'fmt:link':
-    case 'fmt:image':
-    case 'fmt:clear':
-    case 'view:toggle-sidebar':
-    case 'view:outline':
-    case 'view:files':
-    case 'view:search':
-    case 'view:source-mode':
-    case 'view:focus-mode':
-    case 'view:typewriter-mode':
-    case 'view:zoom-in':
-    case 'view:zoom-out':
-    case 'view:zoom-reset':
-    case 'theme:github':
-    case 'theme:night':
-    case 'theme:newsprint':
-    case 'theme:gothic':
-    case 'theme:pixyll':
-    case 'theme:whitey':
-    case 'app:preferences':
-    case 'app:check-update':
-    case 'webdav:config':
-    case 'webdav:sync':
-    case 'lang:zh-CN':
-    case 'lang:en':
-      return true;
-    default:
-      return false;
-  }
-}
-
 export function useMenuBridge(editorRef: RefObject<EditorHandle | null>): void {
   useEffect(() => {
-    const dispatchMenuAction = (action: MenuAction): void => {
+    const dispatchMenuAction = (action: string): void => {
       const store = useAppStore.getState();
       if (action.startsWith('recent:file:')) {
         const path = store.recentFiles[Number(action.slice('recent:file:'.length))];
@@ -105,11 +33,14 @@ export function useMenuBridge(editorRef: RefObject<EditorHandle | null>): void {
         case 'file:new-window':
           void fsBridge.createNewWindow();
           return;
-        case 'file:export-html':
-          void exportHtmlFile(store.fileName, store.content, store.theme).then((ok) => {
-            if (ok) store.showToast(getMessages(useAppStore.getState().locale).exportedHtml);
+        case 'file:export-html': {
+          store.flushEditorSync();
+          const latest = useAppStore.getState();
+          void exportHtmlFile(latest.fileName, latest.content, latest.theme).then((ok) => {
+            if (ok) latest.showToast(getMessages(useAppStore.getState().locale).exportedHtml);
           });
           return;
+        }
         case 'file:export-pdf':
           exportPdfFile();
           return;
@@ -240,12 +171,12 @@ export function useMenuBridge(editorRef: RefObject<EditorHandle | null>): void {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     if (fsBridge.isTauri()) {
-      void listen<string>('menu-action', (event) => {
-        if (isMenuAction(event.payload)) dispatchMenuAction(event.payload);
-      }).then((fn) => {
-        if (cancelled) fn();
-        else unlisten = fn;
-      });
+      void listen<string>('menu-action', (event) => dispatchMenuAction(event.payload)).then(
+        (fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        },
+      );
     }
 
     const onKeyDown = (e: KeyboardEvent) => {

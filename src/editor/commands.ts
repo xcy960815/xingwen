@@ -167,51 +167,36 @@ function toggleCodeBlock(state: EditorState, dispatch?: (tr: Transaction) => voi
   return setBlockType(code, { language: '' })(state, dispatch);
 }
 
-function insertTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
-  const { $from } = state.selection;
-  if ($from.depth === 0) return false;
-  const paragraph = () => nodes.paragraph.create();
-  const cell = (header: boolean) =>
-    (header ? nodes.table_header : nodes.table_cell).create(null, paragraph());
-  const row = (header: boolean) =>
-    nodes.table_row.create(null, [cell(header), cell(header), cell(header)]);
-  const table = nodes.table.create(null, [row(true), row(false), row(false)]);
-  const parent = $from.node(-1);
-  const index = $from.index(-1);
-  const start = $from.before();
-  const end = $from.after();
-  const replace =
-    $from.parent.content.size === 0 && parent.canReplaceWith(index, index + 1, table.type);
-  if (!replace && !parent.canReplace(index + 1, index + 1, Fragment.from(table))) return false;
-  if (!dispatch) return true;
-  const at = replace ? start : end;
-  const tr = state.tr;
-  if (replace) tr.replaceWith(start, end, table);
-  else tr.insert(end, table);
-  tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1), 1));
-  dispatch(tr.scrollIntoView());
-  return true;
+function insertBlock(build: () => Fragment): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    const block = build();
+    const parent = $from.node(-1);
+    const index = $from.index(-1);
+    const start = $from.before();
+    const end = $from.after();
+    const replace = $from.parent.content.size === 0 && parent.canReplace(index, index + 1, block);
+    if (!replace && !parent.canReplace(index + 1, index + 1, block)) return false;
+    if (!dispatch) return true;
+    const at = replace ? start : end;
+    const tr = replace ? state.tr.replaceWith(start, end, block) : state.tr.insert(end, block);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1), 1));
+    dispatch(tr.scrollIntoView());
+    return true;
+  };
 }
 
-function insertHorizontalRule(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
-  const { $from } = state.selection;
-  if ($from.depth === 0) return false;
-  const block = Fragment.from([nodes.horizontal_rule.create(), nodes.paragraph.create()]);
-  const parent = $from.node(-1);
-  const index = $from.index(-1);
-  const start = $from.before();
-  const end = $from.after();
-  const replace = $from.parent.content.size === 0 && parent.canReplace(index, index + 1, block);
-  if (!replace && !parent.canReplace(index + 1, index + 1, block)) return false;
-  if (!dispatch) return true;
-  const at = replace ? start : end;
-  const tr = state.tr;
-  if (replace) tr.replaceWith(start, end, block);
-  else tr.insert(end, block);
-  tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1), 1));
-  dispatch(tr.scrollIntoView());
-  return true;
-}
+const insertTable = insertBlock(() => {
+  const cell = (header: boolean) =>
+    (header ? nodes.table_header : nodes.table_cell).create(null, nodes.paragraph.create());
+  const row = (header: boolean) =>
+    nodes.table_row.create(null, [cell(header), cell(header), cell(header)]);
+  return Fragment.from(nodes.table.create(null, [row(true), row(false), row(false)]));
+});
+
+const insertHorizontalRule = insertBlock(() =>
+  Fragment.from([nodes.horizontal_rule.create(), nodes.paragraph.create()]),
+);
 
 function insertLink(
   _state: EditorState,
@@ -228,7 +213,7 @@ export function findLinkMark(
   pos: number,
 ): { from: number; to: number; href: string; title: string | null } | null {
   const type = marks.link;
-  const $pos = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
+  const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock) return null;
   const start = $pos.start();
   // inclusive:false，光标停在链接末尾时 marks() 不含该 mark
@@ -251,7 +236,6 @@ export function findLinkMark(
     if (!right || String(right.attrs.href) !== href) break;
     to += 1;
   }
-  if (from === to) return null;
   return { from, to, href, title };
 }
 
@@ -260,8 +244,8 @@ function insertImage(
   dispatch?: (tr: Transaction) => void,
   view?: EditorView,
 ): boolean {
+  if (!dispatch || !view) return true;
   if (fsBridge.isTauri()) {
-    if (!dispatch || !view) return true;
     void (async () => {
       try {
         const sourcePath = await fsBridge.openImageDialog();
@@ -290,7 +274,6 @@ function insertImage(
     })();
     return true;
   }
-  if (!dispatch || !view) return true;
   void (async () => {
     const m = getMessages(useAppStore.getState().locale);
     const src = await openPromptDialog(m.promptImageUrl);

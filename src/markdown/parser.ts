@@ -1,9 +1,13 @@
 import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
-import { Node as ProseMirrorNode, NodeType, Mark, MarkType } from 'prosemirror-model';
+import { Node as ProseMirrorNode, Mark } from 'prosemirror-model';
 import { markdownSchema } from './schema';
 
-export const markdownIt = new MarkdownIt({ html: true }).enable(['table', 'strikethrough']);
+export const markdownIt = new MarkdownIt({ html: true, linkify: true }).enable([
+  'table',
+  'strikethrough',
+]);
+markdownIt.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
 
 // ==highlight==：内容为空时不算标记，避免吞掉单独出现的 "=="
 markdownIt.inline.ruler.before('emphasis', 'highlight', (state, silent) => {
@@ -24,8 +28,8 @@ markdownIt.inline.ruler.before('emphasis', 'highlight', (state, silent) => {
 
 const TASK_PREFIX = /^\[([ xX])\] /;
 
-const nodeType = (name: string): NodeType => markdownSchema.nodes[name]!;
-const markType = (name: string): MarkType => markdownSchema.marks[name]!;
+const nodes = markdownSchema.nodes;
+const marks = markdownSchema.marks;
 
 function parseImgTag(html: string): ProseMirrorNode | null {
   const matched = /^<img\s([^>]*?)\s*\/?>$/i.exec(html.trim());
@@ -58,7 +62,7 @@ function parseImgTag(html: string): ProseMirrorNode | null {
       if (value > 0) zoom = value;
     }
   }
-  return nodeType('image').create({ src, alt: attr('alt'), title: attr('title'), zoom });
+  return nodes.image.create({ src, alt: attr('alt'), title: attr('title'), zoom });
 }
 
 const alignFromAttr = (style: string | null): string | null => {
@@ -70,111 +74,106 @@ const alignFromAttr = (style: string | null): string | null => {
 };
 
 const inlineChildren = (token: Token): ProseMirrorNode[] => {
-  const nodes: ProseMirrorNode[] = [];
-  const marks: Mark[] = [];
+  const result: ProseMirrorNode[] = [];
+  const active: Mark[] = [];
   let underlineDepth = 0;
   const toggle = (mark: Mark) => {
-    const i = marks.findIndex((m) => m.eq(mark));
-    if (i >= 0) marks.splice(i, 1);
-    else marks.push(mark);
+    const i = active.findIndex((m) => m.eq(mark));
+    if (i >= 0) active.splice(i, 1);
+    else active.push(mark);
   };
   for (const t of token.children ?? []) {
     switch (t.type) {
       case 'text':
-        if (t.content) nodes.push(markdownSchema.text(t.content, marks));
+        if (t.content) result.push(markdownSchema.text(t.content, active));
         break;
       case 'code_inline':
-        nodes.push(markdownSchema.text(t.content, [...marks, markType('code').create()]));
+        result.push(markdownSchema.text(t.content, [...active, marks.code.create()]));
         break;
       case 'strong_open':
-        marks.push(markType('strong').create());
+        active.push(marks.strong.create());
         break;
       case 'strong_close':
-        toggle(markType('strong').create());
+        toggle(marks.strong.create());
         break;
       case 'em_open':
-        marks.push(markType('em').create());
+        active.push(marks.em.create());
         break;
       case 'em_close':
-        toggle(markType('em').create());
+        toggle(marks.em.create());
         break;
       case 's_open':
-        marks.push(markType('strike').create());
+        active.push(marks.strike.create());
         break;
       case 's_close':
-        toggle(markType('strike').create());
+        toggle(marks.strike.create());
         break;
       case 'highlight_open':
-        marks.push(markType('highlight').create());
+        active.push(marks.highlight.create());
         break;
       case 'highlight_close':
-        toggle(markType('highlight').create());
+        toggle(marks.highlight.create());
         break;
       case 'link_open':
-        marks.push(
-          markType('link').create({
+        active.push(
+          marks.link.create({
             href: t.attrGet('href') ?? '',
             title: t.attrGet('title') ?? null,
           }),
         );
         break;
-      case 'link_close':
-        marks.pop();
-        break;
-      case 'image': {
-        const attrs = {
-          src: t.attrGet('src') ?? '',
-          alt: t.children?.map((c) => c.content).join('') ?? null,
-          title: t.attrGet('title') ?? null,
-        };
-        nodes.push(nodeType('image').create(attrs));
+      case 'link_close': {
+        for (let i = active.length - 1; i >= 0; i -= 1) {
+          if (active[i]!.type === marks.link) {
+            active.splice(i, 1);
+            break;
+          }
+        }
         break;
       }
-      case 'hardbreak':
-        nodes.push(nodeType('hard_break').create());
+      case 'image':
+        result.push(
+          nodes.image.create({
+            src: t.attrGet('src') ?? '',
+            alt: t.children?.map((c) => c.content).join('') ?? null,
+            title: t.attrGet('title') ?? null,
+          }),
+        );
         break;
+      case 'hardbreak':
       case 'softbreak':
-        if (
-          nodes.length > 0 &&
-          nodes[nodes.length - 1]!.type === nodeType('text') &&
-          marks.length === 0
-        ) {
-          const last = nodes[nodes.length - 1]!;
-          nodes[nodes.length - 1] = markdownSchema.text(`${last.text} `);
-        } else {
-          nodes.push(markdownSchema.text(' ', marks));
-        }
+        result.push(nodes.hard_break.create());
         break;
       case 'html_inline': {
         const img = parseImgTag(t.content);
         if (img) {
-          nodes.push(img);
+          result.push(img);
           break;
         }
         // 仅识别成对的 <u>...</u>，其余内联 HTML 当纯文本
         if (t.content === '<u>') {
           underlineDepth += 1;
-          marks.push(markType('underline').create());
+          active.push(marks.underline.create());
         } else if (t.content === '</u>') {
           if (underlineDepth > 0) {
             underlineDepth -= 1;
-            toggle(markType('underline').create());
+            toggle(marks.underline.create());
           }
         } else {
-          nodes.push(markdownSchema.text(t.content, marks));
+          result.push(markdownSchema.text(t.content, active));
         }
         break;
       }
     }
   }
-  return nodes;
+  return result;
 };
 
 const taskStateOf = (
   paragraph: ProseMirrorNode,
 ): { checked: boolean | null; stripped: ProseMirrorNode | null } => {
   const first = paragraph.firstChild;
-  if (!first || first.type !== nodeType('text')) return { checked: null, stripped: null };
+  if (!first || first.type !== nodes.text) return { checked: null, stripped: null };
   const match = TASK_PREFIX.exec(first.text ?? '');
   if (!match) return { checked: null, stripped: null };
   const checked = match[1] !== ' ';
@@ -182,7 +181,7 @@ const taskStateOf = (
   const content = rest
     ? [markdownSchema.text(rest), ...paragraph.content.content.slice(1)]
     : paragraph.content.content.slice(1);
-  return { checked, stripped: nodeType('paragraph').create(null, content) };
+  return { checked, stripped: nodes.paragraph.create(null, content) };
 };
 
 class MarkdownTreeBuilder {
@@ -196,7 +195,27 @@ class MarkdownTreeBuilder {
       const node = this.parseBlock();
       if (node) children.push(node);
     }
-    return nodeType('doc').create(null, children);
+    return nodes.doc.create(null, children);
+  }
+
+  private parseListItems(closeType: string): ProseMirrorNode[][] {
+    const items: ProseMirrorNode[][] = [];
+    while (this.pos < this.tokens.length && this.tokens[this.pos]!.type !== closeType) {
+      if (this.tokens[this.pos]!.type !== 'list_item_open') {
+        this.pos += 1;
+        continue;
+      }
+      this.pos += 1;
+      const children: ProseMirrorNode[] = [];
+      while (this.pos < this.tokens.length && this.tokens[this.pos]!.type !== 'list_item_close') {
+        const node = this.parseBlock();
+        if (node) children.push(node);
+      }
+      this.pos += 1;
+      items.push(children);
+    }
+    this.pos += 1;
+    return items;
   }
 
   private parseBlock(): ProseMirrorNode | null {
@@ -206,7 +225,7 @@ class MarkdownTreeBuilder {
         this.pos += 1;
         const inline = this.tokens[this.pos]!;
         this.pos += 2;
-        return nodeType('heading').create(
+        return nodes.heading.create(
           { level: Number(String(token.tag).slice(1)) },
           inlineChildren(inline),
         );
@@ -215,7 +234,7 @@ class MarkdownTreeBuilder {
         this.pos += 1;
         const inline = this.tokens[this.pos]!;
         this.pos += 2;
-        return nodeType('paragraph').create(null, inlineChildren(inline));
+        return nodes.paragraph.create(null, inlineChildren(inline));
       }
       case 'blockquote_open': {
         this.pos += 1;
@@ -228,89 +247,52 @@ class MarkdownTreeBuilder {
           if (node) children.push(node);
         }
         this.pos += 1;
-        return nodeType('blockquote').create(null, children);
+        return nodes.blockquote.create(null, children);
       }
       case 'bullet_list_open': {
         this.pos += 1;
-        const items: { checked: boolean | null; node: ProseMirrorNode }[] = [];
-        while (
-          this.pos < this.tokens.length &&
-          this.tokens[this.pos]!.type !== 'bullet_list_close'
-        ) {
-          if (this.tokens[this.pos]!.type !== 'list_item_open') {
-            this.pos += 1;
-            continue;
-          }
-          this.pos += 1;
-          const children: ProseMirrorNode[] = [];
-          while (
-            this.pos < this.tokens.length &&
-            this.tokens[this.pos]!.type !== 'list_item_close'
-          ) {
-            const node = this.parseBlock();
-            if (node) children.push(node);
-          }
-          this.pos += 1;
-          const first = children.shift();
-          const paragraph =
-            first?.type === nodeType('paragraph') ? first : nodeType('paragraph').create();
+        const items = this.parseListItems('bullet_list_close').map((children) => {
+          const [first, ...rest] = children;
+          const paragraph = first?.type === nodes.paragraph ? first : nodes.paragraph.create();
           const task = taskStateOf(paragraph);
-          items.push({
+          return {
             checked: task.checked,
-            node: nodeType('list_item').create(null, [task.stripped ?? paragraph, ...children]),
-          });
-        }
-        this.pos += 1;
+            content: [task.stripped ?? paragraph, ...rest],
+          };
+        });
         if (items.some((item) => item.checked !== null)) {
-          const taskItems = items.map((item) =>
-            nodeType('task_item').create({ checked: Boolean(item.checked) }, item.node.content),
+          return nodes.task_list.create(
+            null,
+            items.map((item) =>
+              nodes.task_item.create({ checked: Boolean(item.checked) }, item.content),
+            ),
           );
-          return nodeType('task_list').create(null, taskItems);
         }
-        return nodeType('bullet_list').create(
+        return nodes.bullet_list.create(
           null,
-          items.map((item) => item.node),
+          items.map((item) => nodes.list_item.create(null, item.content)),
         );
       }
       case 'ordered_list_open': {
         this.pos += 1;
         const order = Number(token.attrGet('start') ?? 1);
-        const items: ProseMirrorNode[] = [];
-        while (
-          this.pos < this.tokens.length &&
-          this.tokens[this.pos]!.type !== 'ordered_list_close'
-        ) {
-          if (this.tokens[this.pos]!.type !== 'list_item_open') {
-            this.pos += 1;
-            continue;
-          }
-          this.pos += 1;
-          const children: ProseMirrorNode[] = [];
-          while (
-            this.pos < this.tokens.length &&
-            this.tokens[this.pos]!.type !== 'list_item_close'
-          ) {
-            const node = this.parseBlock();
-            if (node) children.push(node);
-          }
-          this.pos += 1;
-          items.push(nodeType('list_item').create(null, children));
-        }
-        this.pos += 1;
-        return nodeType('ordered_list').create({ order }, items);
+        const items = this.parseListItems('ordered_list_close').map((children) =>
+          nodes.list_item.create(null, children),
+        );
+        return nodes.ordered_list.create({ order }, items);
       }
       case 'fence':
       case 'code_block': {
         this.pos += 1;
         const content = token.content.replace(/\n$/, '');
-        return nodeType('code_block').create(
+        return nodes.code_block.create(
           { language: token.info.trim() },
           content ? [markdownSchema.text(content)] : [],
         );
       }
       case 'hr': {
         this.pos += 1;
-        return nodeType('horizontal_rule').create();
+        return nodes.horizontal_rule.create();
       }
       case 'table_open': {
         this.pos += 1;
@@ -319,7 +301,7 @@ class MarkdownTreeBuilder {
       case 'html_block': {
         this.pos += 1;
         const img = parseImgTag(token.content);
-        return img ? nodeType('paragraph').create(null, [img]) : null;
+        return img ? nodes.paragraph.create(null, [img]) : null;
       }
       default: {
         this.pos += 1;
@@ -332,7 +314,7 @@ class MarkdownTreeBuilder {
     const headerCells: ProseMirrorNode[] = [];
     const bodyRows: ProseMirrorNode[] = [];
     let inHead = true;
-    let rowCells: ProseMirrorNode[] | null = null;
+    let rowCells: ProseMirrorNode[] = [];
     while (this.pos < this.tokens.length && this.tokens[this.pos]!.type !== 'table_close') {
       const token = this.tokens[this.pos]!;
       switch (token.type) {
@@ -349,11 +331,8 @@ class MarkdownTreeBuilder {
           this.pos += 1;
           break;
         case 'tr_close':
-          if (rowCells) {
-            if (inHead) headerCells.push(...rowCells);
-            else bodyRows.push(nodeType('table_row').create(null, rowCells));
-          }
-          rowCells = null;
+          if (inHead) headerCells.push(...rowCells);
+          else bodyRows.push(nodes.table_row.create(null, rowCells));
           this.pos += 1;
           break;
         case 'th_open':
@@ -362,11 +341,11 @@ class MarkdownTreeBuilder {
           this.pos += 1;
           const inline = this.tokens[this.pos]!;
           this.pos += 2;
-          const paragraph = nodeType('paragraph').create(null, inlineChildren(inline));
-          const cell = (
-            token.type === 'th_open' ? nodeType('table_header') : nodeType('table_cell')
-          ).create({ align, colspan: 1, rowspan: 1, colwidth: null }, [paragraph]);
-          rowCells?.push(cell);
+          const paragraph = nodes.paragraph.create(null, inlineChildren(inline));
+          const cellType = token.type === 'th_open' ? nodes.table_header : nodes.table_cell;
+          rowCells.push(
+            cellType.create({ align, colspan: 1, rowspan: 1, colwidth: null }, [paragraph]),
+          );
           break;
         }
         default:
@@ -374,13 +353,13 @@ class MarkdownTreeBuilder {
       }
     }
     this.pos += 1;
-    const headerRow = nodeType('table_row').create(null, headerCells);
-    return nodeType('table').create(null, [headerRow, ...bodyRows]);
+    const headerRow = nodes.table_row.create(null, headerCells);
+    return nodes.table.create(null, [headerRow, ...bodyRows]);
   }
 }
 
 export function parseMarkdown(mdText: string): ProseMirrorNode {
   const doc = new MarkdownTreeBuilder(markdownIt.parse(mdText, {})).doc();
   if (doc.content.size > 0) return doc;
-  return nodeType('doc').create(null, [nodeType('paragraph').create()]);
+  return nodes.doc.create(null, [nodes.paragraph.create()]);
 }

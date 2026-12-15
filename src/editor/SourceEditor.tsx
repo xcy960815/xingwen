@@ -9,6 +9,7 @@ import { extractOutlineFromMarkdown } from '../markdown/outline';
 import { computeDocumentStats } from '../markdown/stats';
 import { useAppStore } from '../store/appStore';
 import type { EditorHandle, FindOptions, FindStatus, MenuAction } from '../types';
+import { compileFind, findStatus } from './plugins';
 
 interface SourceFind {
   options: FindOptions | null;
@@ -18,40 +19,17 @@ interface SourceFind {
 
 const setFind = StateEffect.define<SourceFind>();
 
-function compileFind(options: FindOptions): RegExp | null {
-  if (!options.query) return null;
-  const source = options.useRegex
-    ? options.query
-    : options.query.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-  const body = options.wholeWord ? `\\b(?:${source})\\b` : source;
-  try {
-    return new RegExp(body, options.caseSensitive ? 'g' : 'gi');
-  } catch {
-    return null;
-  }
-}
-
 function sourceMatches(text: string, options: FindOptions): { from: number; to: number }[] {
   const pattern = compileFind(options);
   if (!pattern) return [];
   const matches: { from: number; to: number }[] = [];
   let found = pattern.exec(text);
   while (found) {
-    const textMatch = found[0];
-    const index = found.index;
-    if (textMatch === undefined || index === undefined) break;
-    if (textMatch.length === 0) pattern.lastIndex = index + 1;
-    else matches.push({ from: index, to: index + textMatch.length });
+    if (found[0].length === 0) pattern.lastIndex = found.index + 1;
+    else matches.push({ from: found.index, to: found.index + found[0].length });
     found = pattern.exec(text);
   }
   return matches;
-}
-
-function findStatus(state: SourceFind): FindStatus {
-  return {
-    current: state.matches.length === 0 ? 0 : state.activeIndex + 1,
-    total: state.matches.length,
-  };
 }
 
 const findField = StateField.define<SourceFind>({
@@ -138,8 +116,7 @@ function replaceSourceAll(view: EditorView, replacement: string): number {
   let text = view.state.doc.toString();
   const changes: { from: number; to: number; insert: string }[] = [];
   for (let index = prev.matches.length - 1; index >= 0; index -= 1) {
-    const match = prev.matches[index];
-    if (!match) continue;
+    const match = prev.matches[index]!;
     changes.push({ from: match.from, to: match.to, insert: replacement });
     text = text.slice(0, match.from) + replacement + text.slice(match.to);
   }
@@ -168,7 +145,8 @@ function toggleWrap(view: EditorView, open: string, close: string): boolean {
     doc.sliceString(from - open.length, from) === open &&
     doc.sliceString(to, to + close.length) === close &&
     (open !== '*' ||
-      (doc.sliceString(Math.max(0, from - open.length - 1), from - open.length) !== '*' &&
+      ((from === open.length ||
+        doc.sliceString(from - open.length - 1, from - open.length) !== '*') &&
         doc.sliceString(to + close.length, to + close.length + 1) !== '*'));
   if (around) {
     view.dispatch({
@@ -206,13 +184,11 @@ function toggleHeading(view: EditorView, level: 1 | 2 | 3 | 4 | 5 | 6): boolean 
   for (let number = start.number; number <= end.number; number += 1) {
     const line = doc.line(number);
     const match = /^(#{1,6})(\s+)/.exec(line.text);
-    const hashes = match?.[1];
-    const spaces = match?.[2];
-    if (hashes && spaces) {
+    if (match) {
       changes.push({
         from: line.from,
-        to: line.from + hashes.length + spaces.length,
-        insert: hashes.length === level ? '' : `${'#'.repeat(level)} `,
+        to: line.from + match[1]!.length + match[2]!.length,
+        insert: match[1]!.length === level ? '' : `${'#'.repeat(level)} `,
       });
     } else {
       changes.push({ from: line.from, insert: `${'#'.repeat(level)} ` });
@@ -265,10 +241,13 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
   const updating = useRef(false);
   const themeCompartment = useRef(new Compartment());
   const skipDocSync = useRef(true);
+  const cancelPendingSyncRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    let syncTimer: ReturnType<typeof setTimeout> | undefined;
+    let dirtyDocPending = false;
     const cm = new EditorView({
       parent: mount,
       doc: useAppStore.getState().content,
@@ -286,14 +265,10 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
           if (updating.current) return;
           const store = useAppStore.getState();
           if (update.docChanged) {
-            const text = update.state.doc.toString();
-            const sel = update.state.selection.main;
-            const selectionText = sel.empty ? '' : update.state.doc.sliceString(sel.from, sel.to);
-            store.updateDocumentContent(
-              text,
-              extractOutlineFromMarkdown(text),
-              computeDocumentStats(text, selectionText),
-            );
+            store.markDirty();
+            dirtyDocPending = true;
+            if (syncTimer !== undefined) clearTimeout(syncTimer);
+            syncTimer = setTimeout(flushSync, 150);
           } else if (update.selectionSet) {
             const sel = update.state.selection.main;
             store.updateSelectionStats(
@@ -303,8 +278,39 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
         }),
       ],
     });
+    const flushSync = () => {
+      if (syncTimer !== undefined) {
+        clearTimeout(syncTimer);
+        syncTimer = undefined;
+      }
+      if (!dirtyDocPending) return;
+      dirtyDocPending = false;
+      const text = cm.state.doc.toString();
+      const sel = cm.state.selection.main;
+      const selectionText = sel.empty ? '' : cm.state.doc.sliceString(sel.from, sel.to);
+      useAppStore
+        .getState()
+        .updateDocumentContent(
+          text,
+          extractOutlineFromMarkdown(text),
+          computeDocumentStats(text, selectionText),
+        );
+    };
+    cancelPendingSyncRef.current = () => {
+      if (syncTimer !== undefined) {
+        clearTimeout(syncTimer);
+        syncTimer = undefined;
+      }
+      dirtyDocPending = false;
+    };
+    useAppStore.getState().registerEditorFlush(flushSync);
+    window.addEventListener('beforeunload', flushSync);
     cmRef.current = cm;
     return () => {
+      window.removeEventListener('beforeunload', flushSync);
+      flushSync();
+      useAppStore.getState().registerEditorFlush(null);
+      cancelPendingSyncRef.current = null;
       cm.destroy();
       cmRef.current = null;
     };
@@ -315,6 +321,7 @@ export const SourceEditor = forwardRef<EditorHandle>(function SourceEditor(_prop
       skipDocSync.current = false;
       return;
     }
+    cancelPendingSyncRef.current?.();
     const cm = cmRef.current;
     if (!cm) return;
     const content = useAppStore.getState().content;

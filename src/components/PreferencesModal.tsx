@@ -1,11 +1,19 @@
 import { useState } from 'react';
 import { getMessages } from '../i18n';
 import { useAppStore } from '../store/appStore';
-import type { ThemeName } from '../types';
+import type { ImageInsertAction, ThemeName } from '../types';
 import { Modal } from './ui/Dialog';
 import { Select } from './ui/Select';
 import { Slider } from './ui/Slider';
 import { Switch } from './ui/Switch';
+
+const IMAGE_ACTIONS: readonly ImageInsertAction[] = [
+  'none',
+  'copy-current',
+  'copy-assets',
+  'copy-filename-assets',
+  'copy-custom',
+];
 
 const THEME_CARDS: { id: ThemeName; bg: string; accent: string }[] = [
   { id: 'github', bg: '#ffffff', accent: '#0969da' },
@@ -133,22 +141,64 @@ export function PreferencesModal() {
         ) : null}
         {section === 'appearance' ? (
           <>
-            <div className="grid grid-cols-3 gap-2">
-              {THEME_CARDS.map((card) => (
-                <button
-                  type="button"
-                  key={card.id}
-                  className={`flex flex-col gap-2 p-2 border rounded-lg text-left text-xs text-fg${theme === card.id ? ' border-accent bg-active-bg' : ' border-border hover:bg-hover'}`}
-                  onClick={() => setTheme(card.id)}
-                >
-                  <span
-                    className="block h-10 rounded-[5px] border border-border"
-                    style={{ background: card.bg, boxShadow: `inset 0 -4px 0 ${card.accent}` }}
-                  />
-                  {themeNames[card.id]}
-                </button>
-              ))}
+            <div className="flex items-center justify-between gap-4 text-[13px]">
+              <span>{m.followSystemTheme}</span>
+              <Switch
+                checked={preferences.followSystemTheme}
+                onCheckedChange={(checked) => updatePreferences({ followSystemTheme: checked })}
+              />
             </div>
+            {preferences.followSystemTheme ? (
+              <>
+                <div className="flex items-center justify-between gap-4 text-[13px]">
+                  <span>{m.lightTheme}</span>
+                  <Select
+                    triggerClassName="min-w-45"
+                    value={preferences.lightTheme}
+                    onValueChange={(value) => {
+                      const next = THEME_CARDS.find((card) => card.id === value)?.id;
+                      if (next) updatePreferences({ lightTheme: next });
+                    }}
+                    options={THEME_CARDS.map((card) => ({
+                      value: card.id,
+                      label: themeNames[card.id],
+                    }))}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-4 text-[13px]">
+                  <span>{m.darkTheme}</span>
+                  <Select
+                    triggerClassName="min-w-45"
+                    value={preferences.darkTheme}
+                    onValueChange={(value) => {
+                      const next = THEME_CARDS.find((card) => card.id === value)?.id;
+                      if (next) updatePreferences({ darkTheme: next });
+                    }}
+                    options={THEME_CARDS.map((card) => ({
+                      value: card.id,
+                      label: themeNames[card.id],
+                    }))}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {THEME_CARDS.map((card) => (
+                  <button
+                    type="button"
+                    key={card.id}
+                    className={`flex flex-col gap-2 p-2 border rounded-lg text-left text-xs text-fg${theme === card.id ? ' border-accent bg-active-bg' : ' border-border hover:bg-hover'}`}
+                    onClick={() => setTheme(card.id)}
+                  >
+                    <span
+                      className="block h-10 rounded-[5px] border border-border"
+                      style={{ background: card.bg, boxShadow: `inset 0 -4px 0 ${card.accent}` }}
+                    />
+                    {themeNames[card.id]}
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="flex items-center justify-between gap-4 text-[13px]">
               <span>{m.fontSize}</span>
               <span className="flex items-center gap-1.5">
@@ -242,15 +292,8 @@ export function PreferencesModal() {
                 triggerClassName="min-w-45"
                 value={preferences.imageInsertAction}
                 onValueChange={(value) => {
-                  if (
-                    value === 'none' ||
-                    value === 'copy-current' ||
-                    value === 'copy-assets' ||
-                    value === 'copy-filename-assets' ||
-                    value === 'copy-custom'
-                  ) {
-                    updatePreferences({ imageInsertAction: value });
-                  }
+                  const next = IMAGE_ACTIONS.find((action) => action === value);
+                  if (next) updatePreferences({ imageInsertAction: next });
                 }}
                 options={[
                   { value: 'none', label: m.imageInsertNone },

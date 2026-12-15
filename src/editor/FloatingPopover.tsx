@@ -98,38 +98,25 @@ export function FloatingPopover({
 
   const pane = paneRef.current;
   if (!view || !pane || (image === null && !showLink)) return null;
-  let anchorLeft = 0;
-  let anchorBottom = 0;
-  if (image) {
-    const nodeDom = view.nodeDOM(image.pos);
-    if (nodeDom instanceof HTMLElement) {
-      const box = nodeDom.getBoundingClientRect();
-      anchorLeft = box.left;
-      anchorBottom = box.bottom;
-    } else {
-      const at = view.coordsAtPos(image.pos);
-      anchorLeft = at.left;
-      anchorBottom = at.bottom;
-    }
-  } else {
-    const at = view.coordsAtPos(view.state.selection.to);
-    anchorLeft = at.left;
-    anchorBottom = at.bottom;
-  }
-  const anchor = panePoint(pane, anchorLeft, anchorBottom);
+  const imageDom = image ? view.nodeDOM(image.pos) : null;
+  if (image && !(imageDom instanceof HTMLElement)) return null;
+  const anchorBox =
+    imageDom instanceof HTMLElement
+      ? imageDom.getBoundingClientRect()
+      : view.coordsAtPos(view.state.selection.to);
+  const anchor = panePoint(pane, anchorBox.left, anchorBox.bottom);
 
   const applyLink = () => {
     const href = draft.href.trim();
     if (href === '') return;
     const type = markdownSchema.marks.link;
     const state = view.state;
-    const existing = findLinkMark(state.doc, state.selection.head);
-    if (existing && state.selection.from >= existing.from && state.selection.to <= existing.to) {
-      const mark = type.create({ href, title: existing.title });
+    if (link && state.selection.from >= link.from && state.selection.to <= link.to) {
+      const mark = type.create({ href, title: link.title });
       view.dispatch(
         state.tr
-          .removeMark(existing.from, existing.to, type)
-          .addMark(existing.from, existing.to, mark)
+          .removeMark(link.from, link.to, type)
+          .addMark(link.from, link.to, mark)
           .scrollIntoView(),
       );
       return;
@@ -150,14 +137,14 @@ export function FloatingPopover({
     );
   };
 
-  const patchImage = (patch: { src?: string; alt?: string | null; zoom?: number | null }) => {
-    if (!image) return;
-    const node = view.state.doc.nodeAt(image.pos);
+  const patchImage = (
+    pos: number,
+    patch: { src?: string; alt?: string | null; zoom?: number | null },
+  ) => {
+    const node = view.state.doc.nodeAt(pos);
     if (node?.type.name !== 'image') return;
     view.dispatch(
-      view.state.tr
-        .setNodeMarkup(image.pos, undefined, { ...node.attrs, ...patch })
-        .scrollIntoView(),
+      view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...patch }).scrollIntoView(),
     );
   };
 
@@ -180,7 +167,7 @@ export function FloatingPopover({
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
               event.preventDefault();
-              patchImage({ src: draft.src, alt: draft.alt === '' ? null : draft.alt });
+              patchImage(image.pos, { src: draft.src, alt: draft.alt === '' ? null : draft.alt });
             }}
           />
           <input
@@ -191,7 +178,7 @@ export function FloatingPopover({
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
               event.preventDefault();
-              patchImage({ src: draft.src, alt: draft.alt === '' ? null : draft.alt });
+              patchImage(image.pos, { src: draft.src, alt: draft.alt === '' ? null : draft.alt });
             }}
           />
           <div className="flex items-center gap-0.5">
@@ -205,7 +192,7 @@ export function FloatingPopover({
                     ? 'flex items-center gap-1 py-1 px-1.5 rounded-[5px] text-xs text-accent bg-active-bg'
                     : 'flex items-center gap-1 py-1 px-1.5 rounded-[5px] text-xs text-muted hover:text-fg hover:bg-hover'
                 }
-                onClick={() => patchImage({ zoom: percent === 100 ? null : percent })}
+                onClick={() => patchImage(image.pos, { zoom: percent === 100 ? null : percent })}
               >
                 {`${percent}%`}
               </button>
@@ -216,7 +203,7 @@ export function FloatingPopover({
               type="button"
               className="flex items-center gap-1 py-1 px-1.5 rounded-[5px] text-xs text-muted hover:text-fg hover:bg-hover"
               onClick={() =>
-                patchImage({ src: draft.src, alt: draft.alt === '' ? null : draft.alt })
+                patchImage(image.pos, { src: draft.src, alt: draft.alt === '' ? null : draft.alt })
               }
             >
               {m.apply}

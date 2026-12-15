@@ -25,51 +25,130 @@ const imageMarkdown = (node: ProseMirrorNode): string => {
   return `![${alt}](${src}${title})`;
 };
 
-const applyMarks = (text: string, marks: readonly Mark[]): string => {
-  let result = text;
-  for (let i = marks.length - 1; i >= 0; i -= 1) {
-    const mark = marks[i]!;
-    switch (mark.type.name) {
-      case 'strong':
-        result = `**${result}**`;
-        break;
-      case 'em':
-        result = `*${result}*`;
-        break;
-      case 'strike':
-        result = `~~${result}~~`;
-        break;
-      case 'underline':
-        result = `<u>${result}</u>`;
-        break;
-      case 'highlight':
-        result = `==${result}==`;
-        break;
-      case 'code':
-        result =
-          result.startsWith('`') || result.endsWith('`') ? `\` ${result} \`` : `\`${result}\``;
-        break;
-      case 'link': {
-        const title = mark.attrs.title === null ? '' : ` "${String(mark.attrs.title)}"`;
-        result = `[${result}](${String(mark.attrs.href)}${title})`;
-        break;
-      }
+const BARE_URL_RE = /^https?:\/\/[^\s<>()]+$/;
+
+const wrapInlineCode = (text: string): string => {
+  let maxRun = 0;
+  let run = 0;
+  for (const ch of text) {
+    if (ch === '`') {
+      run += 1;
+      if (run > maxRun) maxRun = run;
+    } else {
+      run = 0;
     }
   }
-  return result;
+  const fence = '`'.repeat(maxRun + 1);
+  const pad =
+    text.startsWith('`') ||
+    text.endsWith('`') ||
+    (text.startsWith(' ') && text.endsWith(' ') && text.trim() !== '');
+  return pad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+};
+
+const markOpen = (mark: Mark): string => {
+  switch (mark.type.name) {
+    case 'strong':
+      return '**';
+    case 'em':
+      return '*';
+    case 'strike':
+      return '~~';
+    case 'underline':
+      return '<u>';
+    case 'highlight':
+      return '==';
+    case 'link':
+      return '[';
+    default:
+      return '';
+  }
+};
+
+const markClose = (mark: Mark): string => {
+  switch (mark.type.name) {
+    case 'strong':
+      return '**';
+    case 'em':
+      return '*';
+    case 'strike':
+      return '~~';
+    case 'underline':
+      return '</u>';
+    case 'highlight':
+      return '==';
+    case 'link': {
+      const title = mark.attrs.title === null ? '' : ` "${String(mark.attrs.title)}"`;
+      return `](${String(mark.attrs.href)}${title})`;
+    }
+    default:
+      return '';
+  }
+};
+
+const isBareUrlChild = (
+  child: ProseMirrorNode,
+  next: ProseMirrorNode | undefined,
+  active: readonly Mark[],
+): boolean => {
+  if (!child.isText || child.text === undefined || child.marks.length !== 1) return false;
+  const mark = child.marks[0]!;
+  if (
+    mark.type.name !== 'link' ||
+    mark.attrs.title !== null ||
+    child.text !== String(mark.attrs.href) ||
+    !BARE_URL_RE.test(child.text)
+  ) {
+    return false;
+  }
+  if (active.some((m) => m.eq(mark))) return false;
+  if (next !== undefined && next.marks.some((m) => m.eq(mark))) return false;
+  return true;
 };
 
 const inlineText = (node: ProseMirrorNode): string => {
   const parts: string[] = [];
-  node.forEach((child) => {
+  const active: Mark[] = [];
+  const children = node.content.content;
+
+  const closeDownTo = (keep: number) => {
+    while (active.length > keep) {
+      parts.push(markClose(active.pop()!));
+    }
+  };
+
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (isBareUrlChild(child, children[i + 1], active)) {
+      closeDownTo(0);
+      parts.push(child.text!);
+      continue;
+    }
+    const outerMarks = child.marks.filter((m) => m.type.name !== 'code');
+    const hasCode = child.marks.some((m) => m.type.name === 'code');
+
+    let keep = 0;
+    while (keep < active.length && outerMarks.some((m) => m.eq(active[keep]!))) {
+      keep += 1;
+    }
+    closeDownTo(keep);
+
+    for (const mark of outerMarks) {
+      if (!active.some((m) => m.eq(mark))) {
+        parts.push(markOpen(mark));
+        active.push(mark);
+      }
+    }
+
     if (child.isText && child.text !== undefined) {
-      parts.push(applyMarks(child.text, child.marks));
+      parts.push(hasCode ? wrapInlineCode(child.text) : child.text);
     } else if (child.type.name === 'hard_break') {
       parts.push('  \n');
     } else if (child.type.name === 'image') {
-      parts.push(applyMarks(imageMarkdown(child), child.marks));
+      parts.push(imageMarkdown(child));
     }
-  });
+  }
+  closeDownTo(0);
   return parts.join('');
 };
 
@@ -95,17 +174,30 @@ const serializeTable = (table: ProseMirrorNode): string => {
 const serializeBlocks = (node: ProseMirrorNode, indent: string, gap: string): string =>
   node.content.content.map((child) => serializeBlock(child, indent)).join(gap);
 
+const isListBlock = (node: ProseMirrorNode): boolean =>
+  node.type.name === 'bullet_list' ||
+  node.type.name === 'ordered_list' ||
+  node.type.name === 'task_list';
+
 const serializeListItem = (item: ProseMirrorNode, prefix: string, continuation: string): string => {
-  const [first, ...rest] = item.content.content;
-  const head = first === undefined ? prefix.trimEnd() : serializeBlock(first, prefix);
-  const tail = rest.map((child) => serializeBlock(child, continuation));
-  return [head, ...tail].join('\n');
+  const children = item.content.content;
+  if (children.length === 0) return prefix.trimEnd();
+  let result = serializeBlock(children[0]!, prefix, continuation);
+  for (let i = 1; i < children.length; i += 1) {
+    const child = children[i]!;
+    const sep = isListBlock(child) ? '\n' : '\n\n';
+    result += sep + serializeBlock(child, continuation, continuation);
+  }
+  return result;
 };
 
-function serializeBlock(node: ProseMirrorNode, indent: string): string {
+function serializeBlock(node: ProseMirrorNode, indent: string, continuation = indent): string {
   switch (node.type.name) {
     case 'paragraph':
-      return `${indent}${inlineText(node)}`;
+      return inlineText(node)
+        .split('\n')
+        .map((line, i) => `${i === 0 ? indent : continuation}${line}`)
+        .join('\n');
     case 'heading': {
       const level = Number(node.attrs.level);
       return `${indent}${HEADING_PREFIX[level]}${inlineText(node)}`;

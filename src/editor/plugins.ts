@@ -48,14 +48,7 @@ export interface FindPluginState {
 
 export const findPluginKey = new PluginKey<FindPluginState>('findReplace');
 
-function isFindPluginState(value: unknown): value is FindPluginState {
-  if (typeof value !== 'object' || value === null) return false;
-  if (!('matches' in value) || !Array.isArray(value.matches)) return false;
-  if (!('activeIndex' in value) || typeof value.activeIndex !== 'number') return false;
-  return 'options' in value;
-}
-
-function compileFind(options: FindOptions): RegExp | null {
+export function compileFind(options: FindOptions): RegExp | null {
   if (!options.query) return null;
   const source = options.useRegex
     ? options.query
@@ -78,11 +71,9 @@ function findMatches(doc: Node, options: FindOptions): Array<{ from: number; to:
     pattern.lastIndex = 0;
     let found = pattern.exec(text);
     while (found) {
-      const textMatch = found[0];
-      const index = found.index;
-      if (textMatch === undefined || index === undefined) break;
-      if (textMatch.length === 0) pattern.lastIndex = index + 1;
-      else matches.push({ from: pos + 1 + index, to: pos + 1 + index + textMatch.length });
+      if (found[0].length === 0) pattern.lastIndex = found.index + 1;
+      else
+        matches.push({ from: pos + 1 + found.index, to: pos + 1 + found.index + found[0].length });
       found = pattern.exec(text);
     }
     return false;
@@ -90,24 +81,20 @@ function findMatches(doc: Node, options: FindOptions): Array<{ from: number; to:
   return matches;
 }
 
-function findStatus(pluginState: FindPluginState): FindStatus {
+export function findStatus(pluginState: {
+  matches: readonly unknown[];
+  activeIndex: number;
+}): FindStatus {
   return {
     current: pluginState.matches.length === 0 ? 0 : pluginState.activeIndex + 1,
     total: pluginState.matches.length,
   };
 }
 
-function scrollMatchIntoView(view: EditorView, from: number): void {
-  const activeEl = view.dom.querySelector('.ty-find-match-active');
-  if (activeEl instanceof HTMLElement) {
-    activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    return;
-  }
-  const $pos = view.state.doc.resolve(from);
-  if ($pos.depth > 0) {
-    const dom = view.nodeDOM($pos.before($pos.depth));
-    if (dom instanceof HTMLElement) dom.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
+function scrollMatchIntoView(view: EditorView): void {
+  view.dom
+    .querySelector('.ty-find-match-active')
+    ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 function revealFind(view: EditorView, pluginState: FindPluginState): void {
@@ -115,7 +102,7 @@ function revealFind(view: EditorView, pluginState: FindPluginState): void {
   const tr = view.state.tr.setMeta(findPluginKey, pluginState);
   if (match) tr.setSelection(TextSelection.create(tr.doc, match.from, match.to));
   view.dispatch(tr);
-  if (match) scrollMatchIntoView(view, match.from);
+  if (match) scrollMatchIntoView(view);
 }
 
 export function createFindPlugin(): Plugin {
@@ -124,8 +111,8 @@ export function createFindPlugin(): Plugin {
     state: {
       init: (): FindPluginState => ({ options: null, matches: [], activeIndex: 0 }),
       apply(tr, prev) {
-        const meta: unknown = tr.getMeta(findPluginKey);
-        if (isFindPluginState(meta)) return meta;
+        const meta: FindPluginState | undefined = tr.getMeta(findPluginKey);
+        if (meta !== undefined) return meta;
         if (!tr.docChanged || !prev.options) return prev;
         const matches = findMatches(tr.doc, prev.options);
         return {
@@ -192,7 +179,7 @@ export function replaceCurrentInView(view: EditorView, replacement: string): Fin
   if (active) tr.setSelection(TextSelection.create(tr.doc, active.from, active.to));
   tr.setMeta(findPluginKey, next);
   view.dispatch(tr);
-  if (active) scrollMatchIntoView(view, active.from);
+  if (active) scrollMatchIntoView(view);
   return findStatus(next);
 }
 
@@ -217,17 +204,14 @@ export function clearFindInView(view: EditorView): void {
   );
 }
 
-function taskCheckbox(event: Event): HTMLInputElement | null {
+function taskItemElement(event: Event): HTMLLIElement | null {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return null;
   const item = target.parentElement;
-  if (!(item instanceof HTMLLIElement) || item.dataset.taskItem !== 'true') return null;
-  return target;
+  return item instanceof HTMLLIElement && item.dataset.taskItem === 'true' ? item : null;
 }
 
-function toggleTaskCheckbox(view: EditorView, input: HTMLInputElement): void {
-  const item = input.parentElement;
-  if (!(item instanceof HTMLElement)) return;
+function toggleTaskCheckbox(view: EditorView, item: HTMLLIElement): void {
   const taskItem = markdownSchema.nodes.task_item;
   const pos = view.posAtDOM(item, 0);
   const $pos = view.state.doc.resolve(pos);
@@ -290,24 +274,21 @@ function insertImageFiles(view: EditorView, files: File[], dropPos?: number): vo
 
 let nextPastePlain = false;
 
-function hasHtmlTags(html: string): boolean {
-  return /<[a-z!/]/i.test(html);
-}
-
 function insertClipboardText(
   view: EditorView,
   plain: string,
   html: string,
   forcePlain: boolean,
 ): void {
-  if (!forcePlain && plain !== '' && !hasHtmlTags(html) && looksLikeMarkdown(plain)) {
+  const hasHtml = /<[a-z!/]/i.test(html);
+  if (!forcePlain && plain !== '' && !hasHtml && looksLikeMarkdown(plain)) {
     const parsed = parseMarkdown(plain);
     const only = parsed.childCount === 1 ? parsed.firstChild : null;
     const content = only !== null && only.type.name === 'paragraph' ? only.content : parsed.content;
     view.dispatch(view.state.tr.replaceSelection(new Slice(content, 0, 0)).scrollIntoView());
     return;
   }
-  if (!forcePlain && hasHtmlTags(html)) {
+  if (!forcePlain && hasHtml) {
     const body = new DOMParser().parseFromString(cleanPastedHtml(html), 'text/html').body;
     const slice = PMDOMParser.fromSchema(markdownSchema).parseSlice(body);
     view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
@@ -366,12 +347,10 @@ export function createEditorInteractionPlugin(): Plugin {
       },
       handlePaste(view, event) {
         const data = event.clipboardData;
-        const items = data?.items;
-        if (items) {
+        if (data?.items) {
           const files: File[] = [];
-          for (let i = 0; i < items.length; i += 1) {
-            const item = items[i];
-            if (!item || !item.type.startsWith('image/')) continue;
+          for (const item of data.items) {
+            if (!item.type.startsWith('image/')) continue;
             const file = item.getAsFile();
             if (file) files.push(file);
           }
@@ -390,7 +369,7 @@ export function createEditorInteractionPlugin(): Plugin {
           return true;
         }
         const html = data?.getData('text/html') ?? '';
-        if (plain !== '' && !hasHtmlTags(html) && looksLikeMarkdown(plain)) {
+        if (plain !== '' && !/<[a-z!/]/i.test(html) && looksLikeMarkdown(plain)) {
           event.preventDefault();
           insertClipboardText(view, plain, '', false);
           return true;
@@ -410,25 +389,22 @@ export function createEditorInteractionPlugin(): Plugin {
         return true;
       },
       handleDOMEvents: {
-        mousedown(view, event) {
-          const input = taskCheckbox(event);
-          if (!input || !view.dom.contains(input)) return false;
+        mousedown(_view, event) {
+          if (!taskItemElement(event)) return false;
           event.preventDefault();
           return true;
         },
         click(view, event) {
-          const input = taskCheckbox(event);
-          if (input) {
+          const item = taskItemElement(event);
+          if (item) {
             event.preventDefault();
-            toggleTaskCheckbox(view, input);
+            toggleTaskCheckbox(view, item);
             return true;
           }
           if (!event.metaKey && !event.ctrlKey) return false;
           const target = event.target;
-          if (!(target instanceof Element) || !view.dom.contains(target)) return false;
-          const anchor = target.closest('a[href]');
-          if (!(anchor instanceof HTMLAnchorElement)) return false;
-          const href = anchor.getAttribute('href');
+          if (!(target instanceof Element)) return false;
+          const href = target.closest('a[href]')?.getAttribute('href');
           if (!href) return false;
           event.preventDefault();
           void fsBridge.openExternalUrl(href);

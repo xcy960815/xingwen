@@ -60,8 +60,8 @@ export function createImeGuardPlugin(): Plugin {
 export function buildKeymap(): Plugin {
   const bind =
     (action: MenuAction): Command =>
-    (state, dispatch, view) => {
-      if (!dispatch || !view || state.schema !== view.state.schema) return false;
+    (_state, dispatch, view) => {
+      if (!dispatch || !view) return false;
       return executeMenuAction(view, action);
     };
   const listItem = markdownSchema.nodes.list_item;

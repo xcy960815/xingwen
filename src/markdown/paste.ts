@@ -35,8 +35,7 @@ export function cleanPastedHtml(html: string): string {
   for (const el of doc.querySelectorAll('script, style, meta, link, noscript')) el.remove();
   const spans = [...doc.body.querySelectorAll('span')];
   for (let i = spans.length - 1; i >= 0; i -= 1) {
-    const span = spans[i];
-    if (span instanceof HTMLElement) convertSpan(doc, span);
+    convertSpan(doc, spans[i]!);
   }
   for (const el of doc.body.querySelectorAll('*')) {
     if (!(el instanceof HTMLElement)) continue;

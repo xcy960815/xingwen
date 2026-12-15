@@ -101,6 +101,9 @@ export interface AppPreferences {
   autoSave: boolean;
   autoReload: boolean;
   checkUpdatesOnStartup: boolean;
+  followSystemTheme: boolean;
+  lightTheme: ThemeName;
+  darkTheme: ThemeName;
   imageInsertAction: ImageInsertAction;
   imageCustomFolder: string;
   imageUseRelativePath: boolean;

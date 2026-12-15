@@ -207,13 +207,7 @@ export function WebDavModal() {
               () => setTestState('ok'),
               (error: unknown) => {
                 setTestState('fail');
-                setTestError(
-                  error instanceof Error
-                    ? error.message
-                    : typeof error === 'string'
-                      ? error
-                      : m.webdavTestFail,
-                );
+                setTestError(error instanceof Error ? error.message : String(error));
               },
             );
           }}

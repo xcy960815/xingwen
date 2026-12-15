@@ -69,16 +69,15 @@ export const WysiwygEditor = forwardRef<
   const filePath = useAppStore((state) => state.filePath);
   const mountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const paneLive = useRef(paneRef);
   const themeRef = useRef(theme);
   const typewriterRef = useRef(typewriterMode);
   const codeViews = useRef(new Set<CodeBlockView>());
   const imageViews = useRef(new Set<ImageNodeView>());
   const skipDocSync = useRef(true);
+  const cancelPendingSyncRef = useRef<(() => void) | null>(null);
   const [viewState, setViewState] = useState<EditorView | null>(null);
   const [activeTable, setActiveTable] = useState<ActiveTableInfo | null>(null);
   const [selectionTick, setSelectionTick] = useState(0);
-  paneLive.current = paneRef;
   themeRef.current = theme;
   typewriterRef.current = typewriterMode;
 
@@ -86,6 +85,8 @@ export const WysiwygEditor = forwardRef<
     const mount = mountRef.current;
     if (!mount) return;
     let typewriterFrame = 0;
+    let syncTimer: ReturnType<typeof setTimeout> | undefined;
+    let dirtyDocPending = false;
     const view = new EditorView(mount, {
       state: EditorState.create({
         doc: parseMarkdown(useAppStore.getState().content),
@@ -121,14 +122,10 @@ export const WysiwygEditor = forwardRef<
         const { from, to } = nextState.selection;
         const selectionText = from === to ? '' : nextState.doc.textBetween(from, to, '\n');
         if (tr.docChanged) {
-          const md = serializeMarkdown(nextState.doc);
-          useAppStore
-            .getState()
-            .updateDocumentContent(
-              md,
-              extractOutlineFromDoc(nextState.doc),
-              computeDocumentStats(md, selectionText),
-            );
+          useAppStore.getState().markDirty();
+          dirtyDocPending = true;
+          if (syncTimer !== undefined) clearTimeout(syncTimer);
+          syncTimer = setTimeout(flushSync, 150);
         } else {
           useAppStore.getState().updateSelectionStats(selectionText);
         }
@@ -141,7 +138,7 @@ export const WysiwygEditor = forwardRef<
         const head = nextState.selection.head;
         window.cancelAnimationFrame(typewriterFrame);
         typewriterFrame = window.requestAnimationFrame(() => {
-          const pane = paneLive.current.current;
+          const pane = paneRef.current;
           if (!pane) return;
           const coords = this.coordsAtPos(head);
           const paneRect = pane.getBoundingClientRect();
@@ -149,15 +146,47 @@ export const WysiwygEditor = forwardRef<
         });
       },
     });
+    const flushSync = () => {
+      if (syncTimer !== undefined) {
+        clearTimeout(syncTimer);
+        syncTimer = undefined;
+      }
+      if (!dirtyDocPending) return;
+      dirtyDocPending = false;
+      const { doc, selection } = view.state;
+      const selectionText =
+        selection.from === selection.to ? '' : doc.textBetween(selection.from, selection.to, '\n');
+      const md = serializeMarkdown(doc);
+      useAppStore
+        .getState()
+        .updateDocumentContent(
+          md,
+          extractOutlineFromDoc(doc),
+          computeDocumentStats(md, selectionText),
+        );
+    };
+    cancelPendingSyncRef.current = () => {
+      if (syncTimer !== undefined) {
+        clearTimeout(syncTimer);
+        syncTimer = undefined;
+      }
+      dirtyDocPending = false;
+    };
+    useAppStore.getState().registerEditorFlush(flushSync);
+    window.addEventListener('beforeunload', flushSync);
     viewRef.current = view;
     setViewState(view);
     setActiveTable(getActiveTableInfo(view.state));
     return () => {
+      window.removeEventListener('beforeunload', flushSync);
+      flushSync();
+      useAppStore.getState().registerEditorFlush(null);
+      cancelPendingSyncRef.current = null;
       window.cancelAnimationFrame(typewriterFrame);
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [paneRef]);
 
   useEffect(() => {
     if (skipDocSync.current) {
@@ -166,19 +195,21 @@ export const WysiwygEditor = forwardRef<
     }
     const view = viewRef.current;
     if (!view) return;
+    cancelPendingSyncRef.current?.();
     const pane = paneRef.current;
     const pending = useAppStore.getState().pendingScrollTop;
     // Reset before shrinking the DOM so macOS WKWebView never strands the viewport past the new content height.
-    if (pane && pending === 0) pane.scrollTop = 0;
+    if (pane && pending !== null && pending < pane.scrollTop) pane.scrollTop = pending;
     view.updateState(
       EditorState.create({
         doc: parseMarkdown(useAppStore.getState().content),
         plugins: createPlugins(useAppStore.getState().focusMode),
       }),
     );
-    if (pane && pending === null) {
+    if (pane) {
       const maxScroll = Math.max(0, pane.scrollHeight - pane.clientHeight);
-      if (pane.scrollTop > maxScroll) pane.scrollTop = maxScroll;
+      if (pending !== null) pane.scrollTop = Math.min(pending, maxScroll);
+      else if (pane.scrollTop > maxScroll) pane.scrollTop = maxScroll;
     }
     setActiveTable(null);
     setSelectionTick((tick) => tick + 1);
@@ -256,20 +287,11 @@ export const WysiwygEditor = forwardRef<
             .getState()
             .outline.findIndex((item) => item.id === heading.id);
           let seen = 0;
-          let byText: number | null = null;
           doc.descendants((node, nodePos) => {
             if (node.type.name !== 'heading') return;
             if (seen === ordinal) pos = nodePos;
-            if (
-              byText === null &&
-              node.textContent === heading.text &&
-              Number(node.attrs.level) === heading.level
-            ) {
-              byText = nodePos;
-            }
             seen += 1;
           });
-          if (pos === null) pos = byText;
         }
         if (pos === null) return;
         view.dispatch(view.state.tr.setSelection(TextSelection.near(doc.resolve(pos))));

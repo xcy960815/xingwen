@@ -150,7 +150,6 @@ export const syncWebdavFolder = (
 let pendingUpdate: Update | null = null;
 
 export const checkForAppUpdate = async (): Promise<UpdateInfo> => {
-  if (!isTauri()) throw new Error('Update checks are only available in the desktop app');
   if (pendingUpdate !== null) {
     await pendingUpdate.close().catch(() => undefined);
     pendingUpdate = null;
@@ -231,6 +230,9 @@ export const resolveImageSrc = (src: string, docPath: string | null): string => 
   return convertFileSrc(segments.join(slash));
 };
 
+export const takePendingOpenFiles = (): Promise<string[]> =>
+  isTauri() ? invoke<string[]>('take_pending_open_files') : Promise.resolve([]);
+
 export const fsBridge = {
   isTauri,
   getAppVersion,
@@ -257,6 +259,7 @@ export const fsBridge = {
   checkForAppUpdate,
   installPendingUpdate,
   resolveImageSrc,
+  takePendingOpenFiles,
 };
 
 // Browser preview mode: an in-memory workspace so every core flow works without Tauri.

@@ -36,10 +36,9 @@ type MenuModel = {
 };
 
 function imageAround(doc: ProseMirrorNode, pos: number): { pos: number; src: string } | null {
-  const clamped = Math.max(0, Math.min(pos, doc.content.size));
-  const direct = doc.nodeAt(clamped);
-  if (direct?.type.name === 'image') return { pos: clamped, src: String(direct.attrs.src) };
-  const $pos = doc.resolve(clamped);
+  const direct = doc.nodeAt(pos);
+  if (direct?.type.name === 'image') return { pos, src: String(direct.attrs.src) };
+  const $pos = doc.resolve(pos);
   const after = $pos.nodeAfter;
   if (after?.type.name === 'image') return { pos: $pos.pos, src: String(after.attrs.src) };
   const before = $pos.nodeBefore;
@@ -66,14 +65,6 @@ function linkContext(
     if (at) found = { href: at.href, from: at.from, to: at.to };
   });
   return found;
-}
-
-function depthHasTable(doc: ProseMirrorNode, pos: number): boolean {
-  const $pos = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
-  for (let depth = $pos.depth; depth > 0; depth -= 1) {
-    if ($pos.node(depth).type.name === 'table') return true;
-  }
-  return false;
 }
 
 export function ContextMenu({ view }: { view: EditorView | null }) {
@@ -107,7 +98,6 @@ export function ContextMenu({ view }: { view: EditorView | null }) {
         }
       }
       if (image === null && clickPos !== null) image = imageAround(view.state.doc, clickPos);
-      const tableEl = target instanceof Element ? target.closest('table') : null;
       setMenu({
         x: event.clientX,
         y: event.clientY,
@@ -116,8 +106,7 @@ export function ContextMenu({ view }: { view: EditorView | null }) {
         image,
         table:
           getActiveTableInfo(view.state) !== null ||
-          (clickPos !== null && depthHasTable(view.state.doc, clickPos)) ||
-          (tableEl instanceof HTMLTableElement && view.dom.contains(tableEl)),
+          (target instanceof Element && target.closest('table') !== null),
       });
     };
     view.dom.addEventListener('contextmenu', onMenu);
@@ -304,104 +293,107 @@ export function ContextMenu({ view }: { view: EditorView | null }) {
       <div className="h-px my-1 mx-0.5 bg-border" />
       {submenu(m.menuParagraph, blocks)}
       {submenu(m.menuFormat, formats)}
-      {menu.link ? (
-        <>
-          <div className="h-px my-1 mx-0.5 bg-border" />
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              void fsBridge.openExternalUrl(menu.link?.href ?? '');
-            })}
-          >
-            {m.openLink}
-          </button>
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              if (menu.link) copyText(menu.link.href);
-            })}
-          >
-            {m.copyLinkAddress}
-          </button>
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              view.dom.dispatchEvent(new CustomEvent('ty-open-link-popover'));
-            })}
-          >
-            {m.editLink}
-          </button>
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              if (!menu.link) return;
-              view.dispatch(
-                view.state.tr
-                  .removeMark(menu.link.from, menu.link.to, markdownSchema.marks.link)
-                  .scrollIntoView(),
-              );
-            })}
-          >
-            {m.removeLink}
-          </button>
-        </>
-      ) : null}
-      {menu.image ? (
-        <>
-          <div className="h-px my-1 mx-0.5 bg-border" />
-          {[25, 50, 75, 100].map((percent) => (
-            <button
-              key={percent}
-              type="button"
-              className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-              onMouseDown={run(() => {
-                const image = menu.image;
-                if (!image) return;
-                const node = view.state.doc.nodeAt(image.pos);
-                if (node?.type.name !== 'image') return;
-                view.dispatch(
-                  view.state.tr
-                    .setNodeMarkup(image.pos, undefined, {
-                      ...node.attrs,
-                      zoom: percent === 100 ? null : percent,
-                    })
-                    .scrollIntoView(),
-                );
-              })}
-            >
-              {`${m.imageZoom} ${percent}%`}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              if (menu.image) copyText(menu.image.src);
-            })}
-          >
-            {m.copyImagePath}
-          </button>
-          <button
-            type="button"
-            className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
-            onMouseDown={run(() => {
-              const image = menu.image;
-              if (!image) return;
-              const node = view.state.doc.nodeAt(image.pos);
-              if (node?.type.name !== 'image') return;
-              view.dispatch(
-                view.state.tr.delete(image.pos, image.pos + node.nodeSize).scrollIntoView(),
-              );
-            })}
-          >
-            {m.deleteImage}
-          </button>
-        </>
-      ) : null}
+      {menu.link
+        ? (() => {
+            const activeLink = menu.link;
+            return (
+              <>
+                <div className="h-px my-1 mx-0.5 bg-border" />
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => {
+                    void fsBridge.openExternalUrl(activeLink.href);
+                  })}
+                >
+                  {m.openLink}
+                </button>
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => copyText(activeLink.href))}
+                >
+                  {m.copyLinkAddress}
+                </button>
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => {
+                    view.dom.dispatchEvent(new CustomEvent('ty-open-link-popover'));
+                  })}
+                >
+                  {m.editLink}
+                </button>
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => {
+                    view.dispatch(
+                      view.state.tr
+                        .removeMark(activeLink.from, activeLink.to, markdownSchema.marks.link)
+                        .scrollIntoView(),
+                    );
+                  })}
+                >
+                  {m.removeLink}
+                </button>
+              </>
+            );
+          })()
+        : null}
+      {menu.image
+        ? (() => {
+            const activeImage = menu.image;
+            return (
+              <>
+                <div className="h-px my-1 mx-0.5 bg-border" />
+                {[25, 50, 75, 100].map((percent) => (
+                  <button
+                    key={percent}
+                    type="button"
+                    className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                    onMouseDown={run(() => {
+                      const node = view.state.doc.nodeAt(activeImage.pos);
+                      if (node?.type.name !== 'image') return;
+                      view.dispatch(
+                        view.state.tr
+                          .setNodeMarkup(activeImage.pos, undefined, {
+                            ...node.attrs,
+                            zoom: percent === 100 ? null : percent,
+                          })
+                          .scrollIntoView(),
+                      );
+                    })}
+                  >
+                    {`${m.imageZoom} ${percent}%`}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => copyText(activeImage.src))}
+                >
+                  {m.copyImagePath}
+                </button>
+                <button
+                  type="button"
+                  className="flex items-center justify-between gap-4 w-full py-1.25 px-2 rounded-[5px] text-[13px] text-left text-fg hover:bg-hover"
+                  onMouseDown={run(() => {
+                    const node = view.state.doc.nodeAt(activeImage.pos);
+                    if (node?.type.name !== 'image') return;
+                    view.dispatch(
+                      view.state.tr
+                        .delete(activeImage.pos, activeImage.pos + node.nodeSize)
+                        .scrollIntoView(),
+                    );
+                  })}
+                >
+                  {m.deleteImage}
+                </button>
+              </>
+            );
+          })()
+        : null}
       {menu.table ? (
         <>
           <div className="h-px my-1 mx-0.5 bg-border" />

@@ -17,8 +17,9 @@ export function OutlinePanel({
 
   useEffect(() => {
     if (activeHeadingId === null) return;
-    const el = document.querySelector(`[data-heading-id="${CSS.escape(activeHeadingId)}"]`);
-    if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
+    document
+      .querySelector(`[data-heading-id="${CSS.escape(activeHeadingId)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
   }, [activeHeadingId]);
 
   if (outline.length === 0) {

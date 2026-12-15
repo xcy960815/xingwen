@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AppDialog } from './components/AppDialog';
 import { FindReplaceBar } from './components/FindReplaceBar';
@@ -62,6 +63,19 @@ export function App() {
   useWebdavScheduler();
 
   useEffect(() => {
+    if (!preferences.followSystemTheme) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      useAppStore
+        .getState()
+        .applySystemTheme(mq.matches ? preferences.darkTheme : preferences.lightTheme);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [preferences.followSystemTheme, preferences.lightTheme, preferences.darkTheme]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     if (fsBridge.isTauri()) {
       const win = getCurrentWindow();
@@ -87,6 +101,22 @@ export function App() {
     if (!fsBridge.isTauri() || getCurrentWindow().label === 'main') {
       void useAppStore.getState().restoreSession();
     }
+    if (!fsBridge.isTauri()) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<string[]>('open-files', (event) => {
+      void fsBridge.takePendingOpenFiles().then((queued) => {
+        const paths = queued.length > 0 ? queued : event.payload;
+        if (paths.length > 0) void useAppStore.getState().openExternalFiles(paths);
+      });
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -109,13 +139,17 @@ export function App() {
   useEffect(() => {
     const pane = paneRef.current;
     if (pane === null) return;
+    const activePath = useAppStore.getState().filePath;
     const scroller = () =>
       editorMode === 'source' ? (pane.querySelector('.cm-scroller') ?? pane) : pane;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let latestTop: number | null = null;
     const onScroll = () => {
+      if (activePath === null || useAppStore.getState().pendingScrollTop !== null) return;
+      latestTop = scroller().scrollTop;
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(() => {
-        useAppStore.getState().setLastScrollTop(scroller().scrollTop);
+        if (latestTop !== null) useAppStore.getState().setFileScrollTop(activePath, latestTop);
       }, 250);
     };
     const flush = () => {
@@ -123,7 +157,9 @@ export function App() {
         clearTimeout(timer);
         timer = undefined;
       }
-      useAppStore.getState().setLastScrollTop(scroller().scrollTop);
+      if (activePath !== null && latestTop !== null) {
+        useAppStore.getState().setFileScrollTop(activePath, latestTop);
+      }
     };
     pane.addEventListener('scroll', onScroll, true);
     window.addEventListener('pagehide', flush);
@@ -132,7 +168,7 @@ export function App() {
       pane.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('pagehide', flush);
       window.removeEventListener('beforeunload', flush);
-      if (timer !== undefined) clearTimeout(timer);
+      flush();
     };
   }, [editorMode, docVersion]);
 

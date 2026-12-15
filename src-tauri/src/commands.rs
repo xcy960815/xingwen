@@ -82,16 +82,11 @@ pub fn write_text_file(path: String, content: String) -> Result<(), String> {
 #[tauri::command]
 pub fn get_file_mtime(path: String) -> Result<u64, String> {
     let path = Path::new(&path);
-    if !path.is_file() {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
         return Err(format!("not a file: {}", path.display()));
     }
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok(meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0))
+    Ok(meta_modified_ms(&meta))
 }
 
 #[tauri::command]
@@ -203,7 +198,7 @@ pub fn search_workspace(
         .max_depth(MAX_TREE_DEPTH)
         .into_iter()
         .filter_entry(|entry| entry.depth() == 0 || !is_ignored(&entry.file_name().to_string_lossy()));
-    for entry in walker {
+    'files: for entry in walker {
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_file() {
             continue;
@@ -229,11 +224,13 @@ pub fn search_workspace(
                 });
                 total += 1;
                 if total >= MAX_SEARCH_MATCHES {
-                    break;
+                    results.push(WorkspaceSearchResult {
+                        path: path.to_string_lossy().into_owned(),
+                        name: name.into_owned(),
+                        matches: file_matches,
+                    });
+                    break 'files;
                 }
-            }
-            if total >= MAX_SEARCH_MATCHES {
-                break;
             }
         }
         if !file_matches.is_empty() {
@@ -242,9 +239,6 @@ pub fn search_workspace(
                 name: name.into_owned(),
                 matches: file_matches,
             });
-        }
-        if total >= MAX_SEARCH_MATCHES {
-            break;
         }
     }
     Ok(results)
@@ -283,15 +277,6 @@ fn relative_path(from_dir: &Path, to_file: &Path) -> Option<PathBuf> {
     let mut i = 0;
     while i < from_comps.len() && i < to_comps.len() && from_comps[i] == to_comps[i] {
         i += 1;
-    }
-    if from_comps[i..]
-        .iter()
-        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-        || to_comps[i..]
-            .iter()
-            .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-    {
-        return None;
     }
     let mut rel = PathBuf::new();
     for _ in i..from_comps.len() {
@@ -431,13 +416,16 @@ fn is_supported(name: &str) -> bool {
     }
 }
 
-fn modified_ms(path: &Path) -> u64 {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
+fn meta_modified_ms(meta: &fs::Metadata) -> u64 {
+    meta.modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn modified_ms(path: &Path) -> u64 {
+    fs::metadata(path).map(|m| meta_modified_ms(&m)).unwrap_or(0)
 }
 
 fn strip_md_prefix(line: &str) -> &str {

@@ -180,27 +180,32 @@ export class CodeBlockView implements NodeView {
     this.langInput.placeholder = text;
   }
 
-  private commitLanguage(): void {
+  private currentNode(): { pos: number; node: ProseMirrorNode } | null {
     const pos = this.getPos();
-    if (pos === undefined) return;
-    const current = this.view.state.doc.nodeAt(pos);
-    if (!current) return;
+    if (pos === undefined) return null;
+    const node = this.view.state.doc.nodeAt(pos);
+    return node ? { pos, node } : null;
+  }
+
+  private commitLanguage(): void {
+    const found = this.currentNode();
+    if (!found) return;
     const language = this.langInput.value.trim();
-    if (language === String(current.attrs.language ?? '')) return;
+    if (language === String(found.node.attrs.language ?? '')) return;
     this.view.dispatch(
-      this.view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, language }),
+      this.view.state.tr.setNodeMarkup(found.pos, undefined, { ...found.node.attrs, language }),
     );
   }
 
   private syncFromCodeMirror(): void {
-    const pos = this.getPos();
-    if (pos === undefined) return;
-    const current = this.view.state.doc.nodeAt(pos);
-    if (!current) return;
+    const found = this.currentNode();
+    if (!found) return;
     const text = this.cm.state.doc.toString();
-    if (text === current.textContent) return;
+    if (text === found.node.textContent) return;
     this.updating = true;
-    this.view.dispatch(this.view.state.tr.insertText(text, pos + 1, pos + current.nodeSize - 1));
+    this.view.dispatch(
+      this.view.state.tr.insertText(text, found.pos + 1, found.pos + found.node.nodeSize - 1),
+    );
     this.updating = false;
   }
 
@@ -209,17 +214,15 @@ export class CodeBlockView implements NodeView {
     const doc = this.cm.state.doc;
     if (direction < 0 ? doc.lineAt(head).from !== 0 : doc.lineAt(head).to !== doc.length)
       return false;
-    const pos = this.getPos();
-    if (pos === undefined) return true;
-    const current = this.view.state.doc.nodeAt(pos);
-    if (!current) return true;
+    const found = this.currentNode();
+    if (!found) return true;
     if (direction < 0) {
-      const selection = Selection.near(this.view.state.doc.resolve(pos), -1);
+      const selection = Selection.near(this.view.state.doc.resolve(found.pos), -1);
       this.view.dispatch(this.view.state.tr.setSelection(selection).scrollIntoView());
       this.view.focus();
       return true;
     }
-    const after = pos + current.nodeSize;
+    const after = found.pos + found.node.nodeSize;
     if (after < this.view.state.doc.content.size) {
       const selection = Selection.near(this.view.state.doc.resolve(after), 1);
       if (selection.from >= after) {
@@ -228,28 +231,27 @@ export class CodeBlockView implements NodeView {
         return true;
       }
     }
-    this.insertParagraphAfter(pos, current.nodeSize);
+    this.insertParagraphAfter(found.pos, found.node.nodeSize);
     return true;
   }
 
   private exitBelow(): boolean {
-    const pos = this.getPos();
-    if (pos === undefined) return true;
-    const current = this.view.state.doc.nodeAt(pos);
-    if (!current) return true;
-    this.insertParagraphAfter(pos, current.nodeSize);
+    const found = this.currentNode();
+    if (!found) return true;
+    this.insertParagraphAfter(found.pos, found.node.nodeSize);
     return true;
   }
 
   private breakOut(): boolean {
     if (this.cm.state.doc.length > 0) return false;
-    const pos = this.getPos();
-    if (pos === undefined) return true;
-    const current = this.view.state.doc.nodeAt(pos);
-    const paragraph = markdownSchema.nodes.paragraph;
-    if (!current) return true;
-    const tr = this.view.state.tr.replaceWith(pos, pos + current.nodeSize, paragraph.create());
-    tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1)));
+    const found = this.currentNode();
+    if (!found) return true;
+    const tr = this.view.state.tr.replaceWith(
+      found.pos,
+      found.pos + found.node.nodeSize,
+      markdownSchema.nodes.paragraph.create(),
+    );
+    tr.setSelection(TextSelection.near(tr.doc.resolve(found.pos + 1)));
     this.view.dispatch(tr.scrollIntoView());
     this.view.focus();
     return true;

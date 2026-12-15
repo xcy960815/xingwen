@@ -5,6 +5,8 @@ import { fsBridge } from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 import type { ThemeName } from '../types';
 
+const THEMES: readonly ThemeName[] = ['github', 'night', 'newsprint', 'gothic', 'pixyll', 'whitey'];
+
 export function StatusBar() {
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const editorMode = useAppStore((state) => state.editorMode);
@@ -99,21 +101,7 @@ export function StatusBar() {
         <button
           type="button"
           className="flex items-center gap-0.75 py-0.5 px-1.5 rounded hover:bg-hover hover:text-fg"
-          onClick={() =>
-            setTheme(
-              theme === 'github'
-                ? 'night'
-                : theme === 'night'
-                  ? 'newsprint'
-                  : theme === 'newsprint'
-                    ? 'gothic'
-                    : theme === 'gothic'
-                      ? 'pixyll'
-                      : theme === 'pixyll'
-                        ? 'whitey'
-                        : 'github',
-            )
-          }
+          onClick={() => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!)}
         >
           {themeNames[theme]}
         </button>

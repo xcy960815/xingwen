@@ -2,7 +2,11 @@ import MarkdownIt from 'markdown-it';
 import type { ThemeName } from '../types';
 import { fsBridge } from './fsBridge';
 
-const md = new MarkdownIt({ html: true }).enable(['table', 'strikethrough']);
+const md = new MarkdownIt({ html: true, linkify: true, breaks: true }).enable([
+  'table',
+  'strikethrough',
+]);
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
 
 // 内容为空时不算标记，避免吞掉单独出现的 "=="
 md.inline.ruler.before('emphasis', 'highlight', (state, silent) => {

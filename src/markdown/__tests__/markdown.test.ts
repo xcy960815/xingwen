@@ -24,8 +24,12 @@ describe('markdown round-trip', () => {
 
   it('round-trips paragraphs and soft/hard breaks', () => {
     expect(roundTrip('hello world\n')).toBe('hello world\n');
-    expect(roundTrip('line one\nline two\n')).toBe('line one line two\n');
+    expect(roundTrip('line one\nline two\n')).toBe('line one  \nline two\n');
     expect(roundTrip('hard  \nbreak\n')).toBe('hard  \nbreak\n');
+  });
+
+  it('round-trips multi-line blockquotes preserving soft breaks', () => {
+    expect(roundTrip('> line1\n> line2\n')).toBe('> line1  \n> line2\n');
   });
 
   it('round-trips blockquote with nesting (canonical form)', () => {
@@ -41,8 +45,13 @@ describe('markdown round-trip', () => {
     expect(roundTrip('- [ ] todo\n- [x] done\n')).toBe('- [ ] todo\n- [x] done\n');
   });
 
-  it('round-trips nested lists', () => {
+  it('round-trips nested lists, multi-paragraph list items, and hard breaks inside lists', () => {
     expect(roundTrip('- a\n  - b\n')).toBe('- a\n    - b\n');
+    const multiPara = '- para1\n\n    para2\n';
+    expect(roundTrip(multiPara)).toBe(multiPara);
+    expect(roundTrip(roundTrip(multiPara))).toBe(multiPara);
+    const listBreak = '- line1  \n    line2\n';
+    expect(roundTrip(listBreak)).toBe(listBreak);
   });
 
   it('round-trips fenced code block with language', () => {
@@ -92,6 +101,40 @@ describe('markdown round-trip', () => {
   it('round-trips mixed marks and multiple blocks', () => {
     const md = '# Title\n\n**bold** and *em*\n\n- item\n';
     expect(roundTrip(md)).toBe(md);
+  });
+
+  it('round-trips nested inline code inside strong, link, and bare URLs idempotently', () => {
+    const cases = [
+      '**后端 `queryConfig` 拆分排查**\n',
+      '**工作流设计器 (`flow-designer`)**：描述\n',
+      '**相同路径 `/mnt/sata1-4`**\n',
+      '[**bold** and `code`](https://example.com)\n',
+      '**see [docs](https://example.com) now**\n',
+      '``a`b``\n',
+      'visit https://example.com/a/b today\n',
+      'see AGENTS.md, problems.md, and node.id in logs\n',
+    ];
+    for (const md of cases) {
+      const first = roundTrip(md);
+      expect(first).toBe(md);
+      expect(roundTrip(first)).toBe(first);
+    }
+
+    const doc = parseMarkdown('visit https://example.com/a/b today\n');
+    const links: string[] = [];
+    doc.descendants((node) => {
+      const link = node.marks.find((m) => m.type.name === 'link');
+      if (link) links.push(String(link.attrs.href));
+    });
+    expect(links).toEqual(['https://example.com/a/b']);
+
+    const fuzzyDoc = parseMarkdown('see AGENTS.md, problems.md, and node.id in logs\n');
+    const fuzzyLinks: string[] = [];
+    fuzzyDoc.descendants((node) => {
+      const link = node.marks.find((m) => m.type.name === 'link');
+      if (link) fuzzyLinks.push(String(link.attrs.href));
+    });
+    expect(fuzzyLinks).toEqual([]);
   });
 });
 

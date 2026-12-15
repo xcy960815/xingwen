@@ -2,8 +2,7 @@ import { Schema, DOMOutputSpec, Mark } from 'prosemirror-model';
 import type { Node as ProseMirrorNode } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 
-const imageAttrs = (dom: HTMLElement | string) => {
-  if (typeof dom === 'string') return {};
+const imageAttrs = (dom: HTMLElement) => {
   let zoom: number | null = null;
   const styleZoom = dom.style.getPropertyValue('zoom');
   if (styleZoom.endsWith('%')) {
@@ -28,13 +27,12 @@ const imageAttrs = (dom: HTMLElement | string) => {
   };
 };
 
-const linkAttrs = (dom: HTMLElement | string) => {
-  if (typeof dom === 'string') return {};
-  return { href: dom.getAttribute('href') ?? '', title: dom.getAttribute('title') };
-};
+const linkAttrs = (dom: HTMLElement) => ({
+  href: dom.getAttribute('href') ?? '',
+  title: dom.getAttribute('title'),
+});
 
-const codeBlockAttrs = (dom: HTMLElement | string) => {
-  if (typeof dom === 'string') return {};
+const codeBlockAttrs = (dom: HTMLElement) => {
   const code = dom.querySelector('code');
   return {
     language:
@@ -82,8 +80,7 @@ export const markdownSchema = new Schema({
       parseDOM: [
         {
           tag: 'ol',
-          getAttrs: (dom: HTMLElement | string) =>
-            typeof dom === 'string' ? {} : { order: Number(dom.getAttribute('start') ?? 1) },
+          getAttrs: (dom: HTMLElement) => ({ order: Number(dom.getAttribute('start') ?? 1) }),
         },
       ],
       toDOM: (node: ProseMirrorNode): DOMOutputSpec =>
@@ -108,8 +105,7 @@ export const markdownSchema = new Schema({
       parseDOM: [
         {
           tag: 'li[data-task-item="true"]',
-          getAttrs: (dom: HTMLElement | string) =>
-            typeof dom === 'string' ? {} : { checked: dom.dataset.checked === 'true' },
+          getAttrs: (dom: HTMLElement) => ({ checked: dom.dataset.checked === 'true' }),
         },
       ],
       toDOM: (node: ProseMirrorNode): DOMOutputSpec => [
@@ -195,25 +191,6 @@ export const markdownSchema = new Schema({
     }),
   },
   marks: {
-    strong: {
-      parseDOM: [{ tag: 'strong' }, { tag: 'b' }],
-      toDOM: (): DOMOutputSpec => ['strong', 0],
-    },
-    em: { parseDOM: [{ tag: 'em' }, { tag: 'i' }], toDOM: (): DOMOutputSpec => ['em', 0] },
-    code: {
-      excludes: '_',
-      parseDOM: [{ tag: 'code' }],
-      toDOM: (): DOMOutputSpec => ['code', 0],
-    },
-    strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }], toDOM: (): DOMOutputSpec => ['s', 0] },
-    underline: {
-      parseDOM: [
-        { tag: 'u' },
-        { style: 'text-decoration', getAttrs: (v: string) => (v === 'underline' ? {} : false) },
-      ],
-      toDOM: (): DOMOutputSpec => ['u', 0],
-    },
-    highlight: { parseDOM: [{ tag: 'mark' }], toDOM: (): DOMOutputSpec => ['mark', 0] },
     link: {
       attrs: { href: {}, title: { default: null } },
       inclusive: false,
@@ -226,6 +203,24 @@ export const markdownSchema = new Schema({
         },
         0,
       ],
+    },
+    strong: {
+      parseDOM: [{ tag: 'strong' }, { tag: 'b' }],
+      toDOM: (): DOMOutputSpec => ['strong', 0],
+    },
+    em: { parseDOM: [{ tag: 'em' }, { tag: 'i' }], toDOM: (): DOMOutputSpec => ['em', 0] },
+    strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }], toDOM: (): DOMOutputSpec => ['s', 0] },
+    underline: {
+      parseDOM: [
+        { tag: 'u' },
+        { style: 'text-decoration', getAttrs: (v: string) => (v === 'underline' ? {} : false) },
+      ],
+      toDOM: (): DOMOutputSpec => ['u', 0],
+    },
+    highlight: { parseDOM: [{ tag: 'mark' }], toDOM: (): DOMOutputSpec => ['mark', 0] },
+    code: {
+      parseDOM: [{ tag: 'code' }],
+      toDOM: (): DOMOutputSpec => ['code', 0],
     },
   },
 });

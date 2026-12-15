@@ -631,6 +631,16 @@ async fn ensure_parents(
     Ok(())
 }
 
+fn check_dav_status(code: u16, op: &str, path: &str) -> Result<(), String> {
+    if code == 401 || code == 403 {
+        Err("WebDAV authentication failed".to_string())
+    } else if !(200..300).contains(&code) {
+        Err(format!("{op} {path} failed ({code})"))
+    } else {
+        Ok(())
+    }
+}
+
 async fn fill_fingerprint(
     client: &reqwest::Client,
     config: &WebDavConfig,
@@ -648,13 +658,7 @@ async fn fill_fingerprint(
         .send()
         .await
         .map_err(|err| err.to_string())?;
-    let code = response.status().as_u16();
-    if code == 401 || code == 403 {
-        return Err("WebDAV authentication failed".to_string());
-    }
-    if !response.status().is_success() {
-        return Err(format!("HEAD {} failed ({code})", url.path()));
-    }
+    check_dav_status(response.status().as_u16(), "HEAD", url.path())?;
     let head_etag = header_value(&response, "etag");
     let head_modified = header_value(&response, "last-modified");
     Ok((
@@ -680,13 +684,7 @@ async fn put_file(
         .send()
         .await
         .map_err(|err| err.to_string())?;
-    let code = response.status().as_u16();
-    if code == 401 || code == 403 {
-        return Err("WebDAV authentication failed".to_string());
-    }
-    if !response.status().is_success() {
-        return Err(format!("PUT {} failed ({code})", url.path()));
-    }
+    check_dav_status(response.status().as_u16(), "PUT", url.path())?;
     let etag = header_value(&response, "etag");
     let modified = header_value(&response, "last-modified");
     fill_fingerprint(client, config, url, etag, modified).await
@@ -703,13 +701,7 @@ async fn get_file(
         .send()
         .await
         .map_err(|err| err.to_string())?;
-    let code = response.status().as_u16();
-    if code == 401 || code == 403 {
-        return Err("WebDAV authentication failed".to_string());
-    }
-    if !response.status().is_success() {
-        return Err(format!("GET {} failed ({code})", url.path()));
-    }
+    check_dav_status(response.status().as_u16(), "GET", url.path())?;
     if response
         .content_length()
         .is_some_and(|len| len > MAX_FILE_BYTES)
@@ -745,14 +737,7 @@ async fn delete_remote(
         .send()
         .await
         .map_err(|err| err.to_string())?;
-    let code = response.status().as_u16();
-    if code == 401 || code == 403 {
-        Err("WebDAV authentication failed".to_string())
-    } else if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("DELETE {} failed ({code})", url.path()))
-    }
+    check_dav_status(response.status().as_u16(), "DELETE", url.path())
 }
 
 async fn list_remote(

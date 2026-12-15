@@ -3,19 +3,9 @@ import type { Node as ProseMirrorNode } from 'prosemirror-model';
 import type { OutlineHeading } from '../types';
 import { markdownIt } from './parser';
 
-const toHeadingLevel = (n: number): OutlineHeading['level'] | null => {
-  switch (n) {
-    case 1:
-    case 2:
-    case 3:
-    case 4:
-    case 5:
-    case 6:
-      return n;
-    default:
-      return null;
-  }
-};
+const HEADING_LEVELS: readonly OutlineHeading['level'][] = [1, 2, 3, 4, 5, 6];
+
+const toHeadingLevel = (n: number): OutlineHeading['level'] | null => HEADING_LEVELS[n - 1] ?? null;
 
 function extractInlineText(token: Token | undefined): string {
   if (token?.type !== 'inline' || token.children === null) return '';

@@ -133,8 +133,9 @@ export function FileTree() {
 
   useEffect(() => {
     if (filePath === null) return;
-    const el = document.querySelector('#typora-sidebar [data-active="true"]');
-    if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
+    document
+      .querySelector('#typora-sidebar [data-active="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
   }, [filePath, fileTree, fileViewMode]);
 
   if (folderPath === null && fileTree.length === 0) {
