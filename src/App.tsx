@@ -13,6 +13,7 @@ import { WebDavModal } from './components/WebDavModal';
 import { SourceEditor } from './editor/SourceEditor';
 import { WysiwygEditor } from './editor/WysiwygEditor';
 import { useFileWatcher } from './hooks/useFileWatcher';
+import { useUpdateScheduler } from './hooks/useUpdateScheduler';
 import { useWebdavScheduler } from './hooks/useWebdavScheduler';
 import { useMenuBridge } from './hooks/useMenuBridge';
 import { getMessages } from './i18n';
@@ -52,6 +53,7 @@ export function App() {
   useMenuBridge(editorRef);
   useFileWatcher();
   useWebdavScheduler();
+  useUpdateScheduler();
 
   useEffect(() => {
     if (!preferences.followSystemTheme) return;
@@ -105,15 +107,6 @@ export function App() {
       cancelled = true;
       unlisten?.();
     };
-  }, []);
-
-  useEffect(() => {
-    if (!fsBridge.isTauri() || getCurrentWindow().label !== 'main') return;
-    if (!useAppStore.getState().preferences.checkUpdatesOnStartup) return;
-    const timer = setTimeout(() => {
-      void useAppStore.getState().checkForUpdates({ silent: true });
-    }, 3000);
-    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {

@@ -561,6 +561,10 @@ fn header_value(response: &reqwest::Response, name: &str) -> String {
         .to_string()
 }
 
+fn auth_user(config: &WebDavConfig) -> &str {
+    config.username.trim()
+}
+
 async fn propfind(
     client: &reqwest::Client,
     config: &WebDavConfig,
@@ -570,7 +574,7 @@ async fn propfind(
     let method = Method::from_bytes(b"PROPFIND").map_err(|err| err.to_string())?;
     let response = client
         .request(method, url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .header("Depth", depth)
         .header("Content-Type", "application/xml; charset=utf-8")
         .body(PROPFIND_BODY)
@@ -587,16 +591,22 @@ async fn mkcol(client: &reqwest::Client, config: &WebDavConfig, url: &Url) -> Re
     let method = Method::from_bytes(b"MKCOL").map_err(|err| err.to_string())?;
     let response = client
         .request(method, url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .send()
         .await
         .map_err(|err| err.to_string())?;
     let code = response.status().as_u16();
     if (200..300).contains(&code) || code == 301 || code == 405 || code == 409 {
-        Ok(())
-    } else {
-        Err(dav_status_error(code, "MKCOL", url.path()))
+        return Ok(());
     }
+    if code == 403 {
+        if let Ok((probe_status, _, _)) = propfind(client, config, url, "0").await {
+            if probe_status == 207 || probe_status == 200 {
+                return Ok(());
+            }
+        }
+    }
+    Err(dav_status_error(code, "MKCOL", url.path()))
 }
 
 async fn ensure_parents(
@@ -631,17 +641,15 @@ async fn ensure_parents(
 
 fn dav_status_error(code: u16, op: &str, path: &str) -> String {
     match code {
-        401 => {
-            "WebDAV authentication failed (401): please check your username and app password"
-                .to_string()
-        }
-        403 => {
-            "WebDAV permission denied or quota exceeded (403): ensure the remote folder exists and check your monthly traffic quota"
-                .to_string()
-        }
-        429 | 503 => {
-            format!("WebDAV rate limited ({code}): too many requests, please try again later")
-        }
+        401 => format!(
+            "WebDAV authentication failed (401) on {op} {path}: check your account email and app password"
+        ),
+        403 => format!(
+            "WebDAV permission denied or quota exceeded (403) on {op} {path}: ensure the remote folder exists and check your monthly traffic quota"
+        ),
+        429 | 503 => format!(
+            "WebDAV rate limited ({code}) on {op} {path}: too many requests, please try again later"
+        ),
         _ => format!("{op} {path} failed ({code})"),
     }
 }
@@ -667,7 +675,7 @@ async fn fill_fingerprint(
     }
     let response = client
         .head(url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .send()
         .await
         .map_err(|err| err.to_string())?;
@@ -692,7 +700,7 @@ async fn put_file_raw(
 ) -> Result<Result<(String, String), u16>, String> {
     let response = client
         .put(url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .body(bytes)
         .send()
         .await
@@ -754,7 +762,7 @@ async fn get_file(
 ) -> Result<Option<Fetched>, String> {
     let response = client
         .get(url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .send()
         .await
         .map_err(|err| err.to_string())?;
@@ -790,11 +798,21 @@ async fn delete_remote(
 ) -> Result<(), String> {
     let response = client
         .delete(url.as_str())
-        .basic_auth(&config.username, Some(&config.password))
+        .basic_auth(auth_user(config), Some(&config.password))
         .send()
         .await
         .map_err(|err| err.to_string())?;
     check_dav_status(response.status().as_u16(), "DELETE", url.path())
+}
+
+fn suggest_root_folders(xml: &str, base_dir_path: &str) -> Vec<String> {
+    parse_propfind_xml(xml, base_dir_path)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.is_dir)
+        .map(|entry| entry.path)
+        .take(5)
+        .collect()
 }
 
 async fn list_remote(
@@ -803,7 +821,10 @@ async fn list_remote(
     root_url: &Url,
     allow_missing_root: bool,
     files: &mut BTreeMap<String, RemoteFile>,
+    existing_dirs: &mut HashSet<String>,
 ) -> Result<(), String> {
+    let root_segments = normalized_segments(&config.remote_path);
+    let root_key = root_segments.join("/");
     // 坚果云对 Depth: infinity 直接 403。
     let mut stack = vec![(root_url.clone(), String::new(), 1usize)];
     while let Some((dir_url, prefix, depth)) = stack.pop() {
@@ -820,6 +841,9 @@ async fn list_remote(
         if status != 207 && status != 200 {
             return Err(dav_status_error(status, "PROPFIND", dir_url.path()));
         }
+        if depth == 1 && !root_key.is_empty() {
+            existing_dirs.insert(root_key.clone());
+        }
         for entry in parse_propfind_xml(&xml, final_url.path())? {
             let rel = if prefix.is_empty() {
                 entry.path.clone()
@@ -827,6 +851,9 @@ async fn list_remote(
                 format!("{prefix}/{}", entry.path)
             };
             if entry.is_dir {
+                let mut dir_segments = root_segments.clone();
+                dir_segments.extend(normalized_segments(&rel));
+                existing_dirs.insert(dir_segments.join("/"));
                 let name = entry.path.rsplit('/').next().unwrap_or(entry.path.as_str());
                 if depth < MAX_DEPTH && !is_skipped_entry(name) {
                     stack.push((
@@ -863,14 +890,35 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     }
     if status == 404 {
         let root = url_from_segments(&base, &[], true);
-        let (base_status, _, _) = propfind(&client, &config, &root, "0").await?;
+        let (base_status, root_final_url, root_xml) = propfind(&client, &config, &root, "1").await?;
         if matches!(base_status, 401 | 403 | 429 | 503) {
             return Err(dav_status_error(base_status, "PROPFIND", root.path()));
         }
-        if base_status == 207 || base_status == 200 {
+        if base_status != 207 && base_status != 200 {
+            return Err(dav_status_error(base_status, "PROPFIND", root.path()));
+        }
+        if normalized_segments(&config.remote_path).is_empty() {
             return Ok(());
         }
-        return Err(dav_status_error(base_status, "PROPFIND", root.path()));
+        let mut made = HashSet::new();
+        if ensure_parents(&client, &config, &base, &config.remote_path, "", &mut made)
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let folders = suggest_root_folders(&root_xml, root_final_url.path());
+        if folders.is_empty() {
+            return Err(format!(
+                "Remote folder \"{}\" does not exist and cannot be auto-created (403). Please create it on the web portal first.",
+                config.remote_path.trim()
+            ));
+        }
+        return Err(format!(
+            "Remote folder \"{}\" does not exist and cannot be auto-created (403). Use an existing folder (e.g. {}) or create it on the web portal first.",
+            config.remote_path.trim(),
+            folders.iter().map(|name| format!("/{name}")).collect::<Vec<_>>().join(", ")
+        ));
     }
     Err(dav_status_error(status, "PROPFIND", remote.path()))
 }
@@ -950,7 +998,16 @@ pub async fn webdav_sync_folder(
     let client = build_client()?;
     let remote_root = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
     let mut remote = BTreeMap::new();
-    list_remote(&client, &config, &remote_root, manifest.is_empty(), &mut remote).await?;
+    let mut made = HashSet::new();
+    list_remote(
+        &client,
+        &config,
+        &remote_root,
+        manifest.is_empty(),
+        &mut remote,
+        &mut made,
+    )
+    .await?;
     manifest.retain(|path, _| files.contains_key(path) || remote.contains_key(path));
     let mut summary = WebDavSyncSummary {
         uploaded: 0,
@@ -958,7 +1015,6 @@ pub async fn webdav_sync_folder(
         deleted_remote: 0,
         conflicts: Vec::new(),
     };
-    let mut made = HashSet::new();
     let mut keys: Vec<String> = files.keys().cloned().chain(remote.keys().cloned()).collect();
     keys.sort();
     keys.dedup();
@@ -1343,11 +1399,56 @@ mod tests {
 
     #[test]
     fn dav_status_error_messages() {
-        assert!(dav_status_error(401, "PUT", "/a.md").contains("401"));
-        assert!(dav_status_error(403, "PUT", "/a.md").contains("403"));
-        assert!(dav_status_error(429, "PROPFIND", "/").contains("429"));
-        assert!(dav_status_error(503, "GET", "/a.md").contains("503"));
+        let err401 = dav_status_error(401, "PUT", "/a.md");
+        assert!(err401.contains("401") && err401.contains("PUT") && err401.contains("/a.md"));
+        let err403 = dav_status_error(403, "MKCOL", "/dav/Typora/");
+        assert!(
+            err403.contains("403")
+                && err403.contains("MKCOL")
+                && err403.contains("/dav/Typora/")
+        );
+        let err429 = dav_status_error(429, "PROPFIND", "/");
+        assert!(err429.contains("429") && err429.contains("PROPFIND"));
+        let err503 = dav_status_error(503, "GET", "/a.md");
+        assert!(err503.contains("503") && err503.contains("GET") && err503.contains("/a.md"));
         assert_eq!(dav_status_error(500, "PUT", "/a.md"), "PUT /a.md failed (500)");
+    }
+
+    #[test]
+    fn suggest_root_folders_extracts_directories() {
+        let dav = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/readme.md</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype/></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/Notes/</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/Xingwen/</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>"#;
+        assert_eq!(suggest_root_folders(dav, "/dav/"), vec!["Notes", "Xingwen"]);
+        assert_eq!(suggest_root_folders("invalid xml", "/dav/"), Vec::<String>::new());
     }
 
     #[test]

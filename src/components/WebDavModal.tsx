@@ -275,10 +275,18 @@ export function WebDavModal() {
         {folderPath ?? m.noFolderOpened}
       </p>
       {lastError !== null ? (
-        <p className="m-0 text-xs/normal break-all text-[#c2410c]">{lastError}</p>
+        <p className="m-0 text-xs/normal break-words text-[#c2410c]">{lastError}</p>
+      ) : null}
+      {testState === 'ok' ? (
+        <p className="m-0 text-xs/normal text-accent break-words">{m.webdavTestOk}</p>
+      ) : null}
+      {testState === 'fail' ? (
+        <p className="m-0 text-xs/normal text-[#c2410c] break-words">
+          {testError ?? m.webdavTestFail}
+        </p>
       ) : null}
       {lastSummary !== null ? (
-        <div className="m-0 text-xs/normal text-muted break-all">
+        <div className="m-0 text-xs/normal text-muted break-words">
           <div>
             {m.webdavLastSummary}
             {lastAt !== null
@@ -291,10 +299,10 @@ export function WebDavModal() {
           ) : null}
         </div>
       ) : null}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-end gap-2">
         <button
           type="button"
-          className="py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"
+          className="mr-auto py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"
           disabled={testState === 'testing'}
           onClick={() => {
             setTestState('testing');
@@ -310,14 +318,6 @@ export function WebDavModal() {
         >
           {testState === 'testing' ? m.webdavTesting : m.webdavTest}
         </button>
-        {testState === 'ok' ? (
-          <span className="flex-1 min-w-0 text-xs text-accent break-all">{m.webdavTestOk}</span>
-        ) : null}
-        {testState === 'fail' ? (
-          <span className="flex-1 min-w-0 text-xs text-[#c2410c] break-all">
-            {testError ?? m.webdavTestFail}
-          </span>
-        ) : null}
         <button
           type="button"
           className="py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"

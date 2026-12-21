@@ -237,6 +237,9 @@ const zhCN = {
   checkForUpdates: '检查更新',
   checkingUpdates: '检查中…',
   checkUpdatesOnStartup: '启动时自动检查更新',
+  updateCheckInterval: '后台定时检查更新',
+  updateCheckIntervalOff: '关闭',
+  updateCheckEveryHours: (n: number) => `每 ${n} 小时`,
   updateAvailableBanner: (latest: string, current: string) =>
     `发现新版本 v${latest}（当前 v${current}）`,
   updateTitle: '发现新版本',
@@ -461,6 +464,9 @@ const en: Messages = {
   checkForUpdates: 'Check for Updates',
   checkingUpdates: 'Checking…',
   checkUpdatesOnStartup: 'Check for updates on startup',
+  updateCheckInterval: 'Background update check',
+  updateCheckIntervalOff: 'Off',
+  updateCheckEveryHours: (n: number) => `Every ${n} hr`,
   updateAvailableBanner: (latest: string, current: string) =>
     `Update available: v${latest} (current v${current})`,
   updateTitle: 'Update Available',

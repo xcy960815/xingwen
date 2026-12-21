@@ -205,3 +205,19 @@ describe('webdav provider config', () => {
     });
   });
 });
+
+describe('update check preferences', () => {
+  beforeEach(resetStore);
+
+  it('defaults updateCheckIntervalHours to 4 and persists changes', () => {
+    expect(useAppStore.getState().preferences.updateCheckIntervalHours).toBe(4);
+    useAppStore.getState().updatePreferences({ updateCheckIntervalHours: 12 });
+    const raw = localStorage.getItem(PREFS_KEY);
+    expect(raw).not.toBeNull();
+    if (raw === null) return;
+    expect(JSON.parse(raw)).toMatchObject({
+      preferences: { updateCheckIntervalHours: 12 },
+    });
+    useAppStore.getState().updatePreferences({ updateCheckIntervalHours: 4 });
+  });
+});

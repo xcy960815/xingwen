@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { getMessages } from '../i18n';
 import { useAppStore } from '../store/appStore';
-import { THEMES, IMAGE_ACTIONS } from '../types';
+import { THEMES, IMAGE_ACTIONS, UPDATE_CHECK_INTERVAL_OPTIONS } from '../types';
 import { themeColors } from '../themes';
 import { Modal } from './ui/Dialog';
 import { Select } from './ui/Select';
@@ -101,6 +101,21 @@ export function PreferencesModal() {
             {toggle('autoSave')}
             {toggle('autoReload')}
             {toggle('checkUpdatesOnStartup')}
+            <div className="flex items-center justify-between gap-4 text-[13px]">
+              <span>{m.updateCheckInterval}</span>
+              <Select
+                triggerClassName="min-w-45"
+                value={String(preferences.updateCheckIntervalHours)}
+                onValueChange={(value) =>
+                  updatePreferences({ updateCheckIntervalHours: Number(value) })
+                }
+                options={UPDATE_CHECK_INTERVAL_OPTIONS.map((hours) => ({
+                  value: String(hours),
+                  label: hours === 0 ? m.updateCheckIntervalOff : m.updateCheckEveryHours(hours),
+                }))}
+                ariaLabel={m.updateCheckInterval}
+              />
+            </div>
             <div className="flex items-center justify-between gap-4 text-[13px]">
               <span>{m.checkForUpdates}</span>
               <button

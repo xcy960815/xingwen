@@ -6,6 +6,7 @@ import {
   isWebdavReady,
   JIANGUOYUN_WEBDAV_URL,
   THEMES,
+  UPDATE_CHECK_INTERVAL_OPTIONS,
   WEBDAV_PROVIDERS,
 } from '../types';
 import type {
@@ -32,6 +33,7 @@ import { openConfirmDialog, openPromptDialog } from '../components/AppDialog';
 
 const PREFS_KEY = 'typora_prefs_v2';
 const WEBDAV_INTERVAL_OPTIONS = new Set([0, 5, 15, 30, 60]);
+const UPDATE_INTERVAL_OPTIONS: ReadonlySet<number> = new Set(UPDATE_CHECK_INTERVAL_OPTIONS);
 const DAILY_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const MAX_SCROLL_POSITIONS = 100;
 
@@ -75,6 +77,7 @@ const DEFAULT_PREFS: StoredPrefs = {
     autoSave: false,
     autoReload: true,
     checkUpdatesOnStartup: true,
+    updateCheckIntervalHours: 4,
     followSystemTheme: false,
     lightTheme: 'github',
     darkTheme: 'night',
@@ -179,6 +182,11 @@ function loadPrefs(): StoredPrefs {
       autoSave: p.autoSave === true,
       autoReload: p.autoReload !== false,
       checkUpdatesOnStartup: p.checkUpdatesOnStartup !== false,
+      updateCheckIntervalHours:
+        typeof p.updateCheckIntervalHours === 'number' &&
+        UPDATE_INTERVAL_OPTIONS.has(p.updateCheckIntervalHours)
+          ? p.updateCheckIntervalHours
+          : 4,
       followSystemTheme: p.followSystemTheme === true,
       lightTheme: parseTheme(p.lightTheme, 'github'),
       darkTheme: parseTheme(p.darkTheme, 'night'),
@@ -407,6 +415,7 @@ interface AppState extends StoredPrefs, TabContent {
   updateModalOpen: boolean;
   updateChecking: boolean;
   updateInstalling: boolean;
+  lastUpdateCheckedAt: number | null;
   updateStage: 'idle' | 'downloading' | 'restarting';
   updateProgress: number | null;
   updateBannerDismissed: boolean;
@@ -446,6 +455,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateModalOpen: false,
   updateChecking: false,
   updateInstalling: false,
+  lastUpdateCheckedAt: null,
   updateStage: 'idle',
   updateProgress: null,
   updateBannerDismissed: false,
@@ -891,7 +901,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   checkForUpdates: async (opts) => {
     const silent = opts?.silent === true;
-    if (get().updateChecking) return;
+    if (get().updateChecking || get().updateInstalling) return;
     if (!fsBridge.isTauri()) {
       if (!silent) get().showToast(getMessages(get().locale).updateDesktopOnly);
       return;
@@ -899,23 +909,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ updateChecking: true });
     try {
       const info = await fsBridge.checkForAppUpdate();
+      const checkedAt = Date.now();
       if (info.hasUpdate) {
         if (silent && get().ignoredUpdateVersion === info.latestVersion) {
-          set({ updateChecking: false });
+          set({ updateChecking: false, lastUpdateCheckedAt: checkedAt });
           return;
         }
+        const keepDismissed =
+          silent &&
+          get().updateBannerDismissed &&
+          get().updateInfo?.latestVersion === info.latestVersion;
         set({
           updateChecking: false,
+          lastUpdateCheckedAt: checkedAt,
           updateInfo: info,
-          updateBannerDismissed: false,
+          updateBannerDismissed: keepDismissed,
           ...(silent ? {} : { updateModalOpen: true }),
         });
       } else {
-        set({ updateChecking: false, updateInfo: info });
+        set({ updateChecking: false, lastUpdateCheckedAt: checkedAt, updateInfo: info });
         if (!silent) get().showToast(getMessages(get().locale).updateUpToDate(info.currentVersion));
       }
     } catch (error: unknown) {
-      set({ updateChecking: false });
+      set({ updateChecking: false, lastUpdateCheckedAt: Date.now() });
       if (!silent) get().showToast(getMessages(get().locale).updateCheckFailed(errMsg(error)));
     }
   },

@@ -69,6 +69,7 @@ export const IMAGE_ACTIONS = [
   'copy-custom',
 ] as const;
 export type ImageInsertAction = (typeof IMAGE_ACTIONS)[number];
+export const UPDATE_CHECK_INTERVAL_OPTIONS = [0, 4, 12, 24] as const;
 
 export interface ImageAssetOptions {
   docPath: string | null;
@@ -124,6 +125,7 @@ export interface AppPreferences {
   autoSave: boolean;
   autoReload: boolean;
   checkUpdatesOnStartup: boolean;
+  updateCheckIntervalHours: number;
   followSystemTheme: boolean;
   lightTheme: ThemeName;
   darkTheme: ThemeName;
