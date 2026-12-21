@@ -41,7 +41,7 @@ pub struct WebDavConfig {
     pub remote_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavSyncSummary {
     pub uploaded: usize,
@@ -50,7 +50,7 @@ pub struct WebDavSyncSummary {
     pub conflicts: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavSyncPreview {
     pub is_first_sync: bool,
@@ -834,13 +834,20 @@ fn list_root_folders(xml: &str, base_dir_path: &str) -> Vec<String> {
     dirs
 }
 
-fn suggest_root_folders(xml: &str, base_dir_path: &str) -> Vec<String> {
-    list_root_folders(xml, base_dir_path)
-        .into_iter()
-        .filter(|path| path != "/")
-        .map(|path| path.trim_start_matches('/').to_string())
-        .take(5)
-        .collect()
+fn merged_sync_keys(
+    local: &BTreeMap<String, LocalFile>,
+    remote: &BTreeMap<String, RemoteFile>,
+    oversized: &HashSet<String>,
+) -> Vec<String> {
+    let mut keys: Vec<String> = local
+        .keys()
+        .chain(remote.keys())
+        .filter(|key| !oversized.contains(*key))
+        .cloned()
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 fn parent_dir_label(rel: &str) -> String {
@@ -856,19 +863,13 @@ fn plan_sync_preview(
     remote: &BTreeMap<String, RemoteFile>,
     manifest: &BTreeMap<String, ManifestEntry>,
 ) -> WebDavSyncPreview {
-    let mut keys: Vec<String> = local.keys().cloned().chain(remote.keys().cloned()).collect();
-    keys.sort();
-    keys.dedup();
     let mut to_upload = 0usize;
     let mut to_download = 0usize;
     let mut to_delete_remote = 0usize;
     let mut conflicts = 0usize;
     let mut download_dirs = BTreeSet::new();
     let mut upload_dirs = BTreeSet::new();
-    for key in keys {
-        if oversized.contains(&key) {
-            continue;
-        }
+    for key in merged_sync_keys(local, remote, oversized) {
         let local_sha = local.get(&key).map(|file| file.sha256.as_str());
         let remote_fp = remote
             .get(&key)
@@ -926,15 +927,7 @@ pub async fn webdav_preview_sync(
     let manifest_file = manifest_path(&app, &local_root, config.url.trim(), &config.remote_path)?;
     let manifest = load_manifest(&manifest_file)?;
     if !manifest.is_empty() {
-        return Ok(WebDavSyncPreview {
-            is_first_sync: false,
-            to_upload: 0,
-            to_download: 0,
-            to_delete_remote: 0,
-            conflicts: 0,
-            download_dirs: Vec::new(),
-            upload_dirs: Vec::new(),
-        });
+        return Ok(WebDavSyncPreview::default());
     }
     let root = PathBuf::from(&local_root);
     let (files, oversized) = collect_local(&root)?;
@@ -968,9 +961,6 @@ async fn list_remote(
     let mut stack = vec![(root_url.clone(), String::new(), 1usize)];
     while let Some((dir_url, prefix, depth)) = stack.pop() {
         let (status, final_url, xml) = propfind(client, config, &dir_url, "1").await?;
-        if matches!(status, 401 | 403 | 429 | 503) {
-            return Err(dav_status_error(status, "PROPFIND", dir_url.path()));
-        }
         if status == 404 {
             if depth == 1 && allow_missing_root {
                 return Ok(());
@@ -989,11 +979,11 @@ async fn list_remote(
             } else {
                 format!("{prefix}/{}", entry.path)
             };
+            let name = entry.path.rsplit('/').next().unwrap_or(entry.path.as_str());
             if entry.is_dir {
                 let mut dir_segments = root_segments.clone();
                 dir_segments.extend(normalized_segments(&rel));
                 existing_dirs.insert(dir_segments.join("/"));
-                let name = entry.path.rsplit('/').next().unwrap_or(entry.path.as_str());
                 if depth < MAX_DEPTH && !is_skipped_entry(name) {
                     stack.push((
                         url_from_segments(&final_url, &normalized_segments(&entry.path), true),
@@ -1001,7 +991,7 @@ async fn list_remote(
                         depth + 1,
                     ));
                 }
-            } else if is_sync_ext(entry.path.rsplit('/').next().unwrap_or(entry.path.as_str())) {
+            } else if is_sync_ext(name) {
                 files.insert(
                     rel,
                     RemoteFile {
@@ -1021,18 +1011,12 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     let client = build_client()?;
     let remote = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
     let (status, _, _) = propfind(&client, &config, &remote, "0").await?;
-    if matches!(status, 401 | 403 | 429 | 503) {
-        return Err(dav_status_error(status, "PROPFIND", remote.path()));
-    }
     if status == 207 || status == 200 {
         return Ok(());
     }
     if status == 404 {
         let root = url_from_segments(&base, &[], true);
         let (base_status, root_final_url, root_xml) = propfind(&client, &config, &root, "1").await?;
-        if matches!(base_status, 401 | 403 | 429 | 503) {
-            return Err(dav_status_error(base_status, "PROPFIND", root.path()));
-        }
         if base_status != 207 && base_status != 200 {
             return Err(dav_status_error(base_status, "PROPFIND", root.path()));
         }
@@ -1046,7 +1030,11 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
         {
             return Ok(());
         }
-        let folders = suggest_root_folders(&root_xml, root_final_url.path());
+        let folders: Vec<String> = list_root_folders(&root_xml, root_final_url.path())
+            .into_iter()
+            .filter(|path| path != "/")
+            .take(5)
+            .collect();
         if folders.is_empty() {
             return Err(format!(
                 "Remote folder \"{}\" does not exist and cannot be auto-created (403). Please create it on the web portal first.",
@@ -1056,7 +1044,7 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
         return Err(format!(
             "Remote folder \"{}\" does not exist and cannot be auto-created (403). Use an existing folder (e.g. {}) or create it on the web portal first.",
             config.remote_path.trim(),
-            folders.iter().map(|name| format!("/{name}")).collect::<Vec<_>>().join(", ")
+            folders.join(", ")
         ));
     }
     Err(dav_status_error(status, "PROPFIND", remote.path()))
@@ -1070,20 +1058,14 @@ pub async fn webdav_sync_file(
     file_path: String,
 ) -> Result<WebDavSyncSummary, String> {
     let base = parse_http_url(&config.url)?;
-    let empty_summary = WebDavSyncSummary {
-        uploaded: 0,
-        downloaded: 0,
-        deleted_remote: 0,
-        conflicts: Vec::new(),
-    };
     let root = PathBuf::from(&local_root);
     let target = PathBuf::from(&file_path);
     let Some(rel) = resolve_relative_sync_path(&root, &target)? else {
-        return Ok(empty_summary);
+        return Ok(WebDavSyncSummary::default());
     };
     let meta = fs::metadata(&target).map_err(|err| err.to_string())?;
     if meta.len() > MAX_FILE_BYTES {
-        return Ok(empty_summary);
+        return Ok(WebDavSyncSummary::default());
     }
     let bytes = fs::read(&target).map_err(|err| err.to_string())?;
     let sha = sha256_hex(&bytes);
@@ -1093,7 +1075,7 @@ pub async fn webdav_sync_file(
         .get(&rel)
         .is_some_and(|entry| entry.local_sha256 == sha)
     {
-        return Ok(empty_summary);
+        return Ok(WebDavSyncSummary::default());
     }
     let client = build_client()?;
     let file_url = remote_file_url(&base, &config.remote_path, &rel);
@@ -1117,9 +1099,7 @@ pub async fn webdav_sync_file(
     save_manifest(&manifest_file, &manifest)?;
     Ok(WebDavSyncSummary {
         uploaded: 1,
-        downloaded: 0,
-        deleted_remote: 0,
-        conflicts: Vec::new(),
+        ..WebDavSyncSummary::default()
     })
 }
 
@@ -1148,20 +1128,9 @@ pub async fn webdav_sync_folder(
     )
     .await?;
     manifest.retain(|path, _| files.contains_key(path) || remote.contains_key(path));
-    let mut summary = WebDavSyncSummary {
-        uploaded: 0,
-        downloaded: 0,
-        deleted_remote: 0,
-        conflicts: Vec::new(),
-    };
-    let mut keys: Vec<String> = files.keys().cloned().chain(remote.keys().cloned()).collect();
-    keys.sort();
-    keys.dedup();
+    let mut summary = WebDavSyncSummary::default();
     let mut failed: Option<String> = None;
-    for key in keys {
-        if oversized.contains(&key) {
-            continue;
-        }
+    for key in merged_sync_keys(&files, &remote, &oversized) {
         let local_info = files
             .get(&key)
             .map(|file| (file.path.clone(), file.sha256.clone()));
@@ -1554,7 +1523,7 @@ mod tests {
     }
 
     #[test]
-    fn suggest_root_folders_extracts_directories() {
+    fn list_root_folders_extracts_sorted_directories() {
         let dav = r#"<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:">
   <d:response>
@@ -1586,8 +1555,6 @@ mod tests {
     </d:propstat>
   </d:response>
 </d:multistatus>"#;
-        assert_eq!(suggest_root_folders(dav, "/dav/"), vec!["Notes", "Xingwen"]);
-        assert_eq!(suggest_root_folders("invalid xml", "/dav/"), Vec::<String>::new());
         assert_eq!(list_root_folders(dav, "/dav/"), vec!["/", "/Notes", "/Xingwen"]);
         assert_eq!(list_root_folders("invalid xml", "/dav/"), vec!["/"]);
     }

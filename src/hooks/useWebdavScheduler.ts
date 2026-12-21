@@ -19,24 +19,11 @@ export function matchDailySyncSlot(
 }
 
 export function useWebdavScheduler(): void {
-  const syncIntervalMinutes = useAppStore((state) => state.webdav.syncIntervalMinutes);
-  const syncDailyTime = useAppStore((state) => state.webdav.syncDailyTime);
-  const provider = useAppStore((state) => state.webdav.provider);
-  const url = useAppStore((state) => state.webdav.url);
-  const username = useAppStore((state) => state.webdav.username);
-  const password = useAppStore((state) => state.webdav.password);
+  const webdav = useAppStore((state) => state.webdav);
   const folderPath = useAppStore((state) => state.folderPath);
   const isMainWindow = !fsBridge.isTauri() || getCurrentWindow().label === 'main';
-  const ready = isWebdavReady({
-    provider,
-    url,
-    username,
-    password,
-    remotePath: '',
-    autoSyncOnSave: false,
-    syncIntervalMinutes,
-    syncDailyTime,
-  });
+  const ready = isWebdavReady(webdav);
+  const { syncIntervalMinutes, syncDailyTime } = webdav;
   const lastDailySlotRef = useRef<string | null>(null);
 
   useEffect(() => {

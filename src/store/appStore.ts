@@ -135,6 +135,36 @@ function readScrollPositions(
   return result;
 }
 
+function readWebdavPrefs(w: Record<string, unknown>): WebDavConfig {
+  const rawUrl = strOr(w.url, '');
+  const trimmedUrl = rawUrl.trim();
+  const provider =
+    WEBDAV_PROVIDERS.find((item) => item === w.provider) ??
+    (trimmedUrl === '' || trimmedUrl.toLowerCase().startsWith('https://dav.jianguoyun.com')
+      ? 'jianguoyun'
+      : 'custom');
+  return {
+    provider,
+    url: provider === 'jianguoyun' && trimmedUrl === '' ? JIANGUOYUN_WEBDAV_URL : rawUrl,
+    username: strOr(w.username, ''),
+    password: strOr(w.password, ''),
+    remotePath:
+      typeof w.remotePath === 'string' && w.remotePath.trim() !== ''
+        ? w.remotePath
+        : DEFAULT_WEBDAV_REMOTE_PATH,
+    autoSyncOnSave: w.autoSyncOnSave === true,
+    syncIntervalMinutes:
+      typeof w.syncIntervalMinutes === 'number' &&
+      WEBDAV_INTERVAL_OPTIONS.has(w.syncIntervalMinutes)
+        ? w.syncIntervalMinutes
+        : 0,
+    syncDailyTime:
+      typeof w.syncDailyTime === 'string' && DAILY_TIME_RE.test(w.syncDailyTime)
+        ? w.syncDailyTime
+        : '',
+  };
+}
+
 function loadPrefs(): StoredPrefs {
   const raw = localStorage.getItem(PREFS_KEY);
   if (raw === null) return DEFAULT_PREFS;
@@ -209,37 +239,7 @@ function loadPrefs(): StoredPrefs {
       lastFilePath,
       parsed.lastScrollTop,
     ),
-    webdav: (() => {
-      const rawUrl = strOr(w.url, '');
-      const provider =
-        WEBDAV_PROVIDERS.find((item) => item === w.provider) ??
-        (rawUrl.trim() === '' ||
-        rawUrl.trim().toLowerCase().startsWith('https://dav.jianguoyun.com')
-          ? 'jianguoyun'
-          : 'custom');
-      const url =
-        provider === 'jianguoyun' && rawUrl.trim() === '' ? JIANGUOYUN_WEBDAV_URL : rawUrl;
-      return {
-        provider,
-        url,
-        username: strOr(w.username, ''),
-        password: strOr(w.password, ''),
-        remotePath:
-          typeof w.remotePath === 'string' && w.remotePath.trim() !== ''
-            ? w.remotePath
-            : DEFAULT_WEBDAV_REMOTE_PATH,
-        autoSyncOnSave: w.autoSyncOnSave === true,
-        syncIntervalMinutes:
-          typeof w.syncIntervalMinutes === 'number' &&
-          WEBDAV_INTERVAL_OPTIONS.has(w.syncIntervalMinutes)
-            ? w.syncIntervalMinutes
-            : 0,
-        syncDailyTime:
-          typeof w.syncDailyTime === 'string' && DAILY_TIME_RE.test(w.syncDailyTime)
-            ? w.syncDailyTime
-            : '',
-      };
-    })(),
+    webdav: readWebdavPrefs(w),
     ignoredUpdateVersion: strOr(parsed.ignoredUpdateVersion, ''),
   };
 }

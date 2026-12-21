@@ -14,6 +14,16 @@ import { Modal } from './ui/Dialog';
 import { Select } from './ui/Select';
 import { Switch } from './ui/Switch';
 
+const INPUT_CLASS =
+  'w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent';
+const ICON_BTN_CLASS =
+  'inline-flex items-center justify-center size-7 shrink-0 border border-border rounded-md text-muted hover:bg-hover hover:text-fg';
+const ACTION_BTN_CLASS =
+  'py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default';
+const TOGGLE_CHIP_CLASS =
+  'border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg';
+const errText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 const HOURS = Array.from({ length: 24 }, (_, i) => {
   const v = String(i).padStart(2, '0');
   return { value: v, label: v };
@@ -61,6 +71,14 @@ export function WebDavModal() {
     setRemoteDirs(null);
     clearTest();
   };
+  const failTest = (error: unknown) => {
+    setTestState('fail');
+    setTestError(errText(error));
+  };
+  const updateAuthField = (patch: { url?: string; username?: string; password?: string }) => {
+    updateWebdavConfig(patch);
+    clearDirsAndTest();
+  };
   const activeDaily = webdav.syncDailyTime !== '' ? webdav.syncDailyTime : dailyDraft;
   const [dailyHour = '22', dailyMinute = '00'] = activeDaily.split(':');
   const isJianguoyun = webdav.provider === 'jianguoyun';
@@ -96,8 +114,7 @@ export function WebDavModal() {
       (error: unknown) => {
         setLoadingDirs(false);
         setRemoteDirs(null);
-        setTestState('fail');
-        setTestError(error instanceof Error ? error.message : String(error));
+        failTest(error);
       },
     );
   };
@@ -107,8 +124,7 @@ export function WebDavModal() {
       (text) => {
         const trimmed = text.trim();
         if (trimmed === '') return;
-        updateWebdavConfig({ password: trimmed });
-        clearDirsAndTest();
+        updateAuthField({ password: trimmed });
       },
       () => undefined,
     );
@@ -133,7 +149,7 @@ export function WebDavModal() {
             <button
               key={id}
               type="button"
-              className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
+              className={`py-1 px-2.5 ${TOGGLE_CHIP_CLASS}`}
               aria-pressed={webdav.provider === id}
               onClick={() => switchProvider(id)}
             >
@@ -166,11 +182,8 @@ export function WebDavModal() {
             type="text"
             placeholder="https://dav.example.com/dav/"
             value={webdav.url}
-            className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
-            onChange={(event) => {
-              updateWebdavConfig({ url: event.target.value });
-              clearDirsAndTest();
-            }}
+            className={INPUT_CLASS}
+            onChange={(event) => updateAuthField({ url: event.target.value })}
           />
         </label>
       )}
@@ -180,11 +193,8 @@ export function WebDavModal() {
           type="text"
           placeholder={isJianguoyun ? m.webdavJianguoyunEmailPlaceholder : undefined}
           value={webdav.username}
-          className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
-          onChange={(event) => {
-            updateWebdavConfig({ username: event.target.value });
-            clearDirsAndTest();
-          }}
+          className={INPUT_CLASS}
+          onChange={(event) => updateAuthField({ username: event.target.value })}
         />
       </label>
       <label className="flex flex-col gap-1 text-[13px]">
@@ -193,16 +203,13 @@ export function WebDavModal() {
           <input
             type={showPassword ? 'text' : 'password'}
             value={webdav.password}
-            className="w-full flex-1 min-w-0 text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
-            onChange={(event) => {
-              updateWebdavConfig({ password: event.target.value });
-              clearDirsAndTest();
-            }}
+            className={`${INPUT_CLASS} flex-1 min-w-0`}
+            onChange={(event) => updateAuthField({ password: event.target.value })}
           />
           {isJianguoyun ? (
             <button
               type="button"
-              className="inline-flex items-center justify-center size-7 shrink-0 border border-border rounded-md text-muted hover:bg-hover hover:text-fg"
+              className={ICON_BTN_CLASS}
               title={m.webdavPastePassword}
               onClick={pastePassword}
             >
@@ -211,7 +218,7 @@ export function WebDavModal() {
           ) : null}
           <button
             type="button"
-            className="inline-flex items-center justify-center size-7 shrink-0 border border-border rounded-md text-muted hover:bg-hover hover:text-fg"
+            className={ICON_BTN_CLASS}
             title={showPassword ? m.webdavHidePassword : m.webdavShowPassword}
             onClick={() => setShowPassword((visible) => !visible)}
           >
@@ -225,7 +232,7 @@ export function WebDavModal() {
           <input
             type="text"
             value={webdav.remotePath}
-            className="w-full flex-1 min-w-0 text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
+            className={`${INPUT_CLASS} flex-1 min-w-0`}
             onChange={(event) => {
               updateWebdavConfig({ remotePath: event.target.value });
               clearTest();
@@ -252,7 +259,7 @@ export function WebDavModal() {
                     key={dir}
                     type="button"
                     aria-pressed={selected}
-                    className="py-0.75 px-2 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
+                    className={`py-0.75 px-2 ${TOGGLE_CHIP_CLASS}`}
                     onClick={() => {
                       updateWebdavConfig({ remotePath: dir });
                       clearTest();
@@ -336,18 +343,18 @@ export function WebDavModal() {
         {folderPath ?? m.noFolderOpened}
       </p>
       {lastError !== null ? (
-        <p className="m-0 text-xs/normal break-words text-[#c2410c]">{lastError}</p>
+        <p className="m-0 text-xs/normal wrap-break-word text-[#c2410c]">{lastError}</p>
       ) : null}
       {testState === 'ok' ? (
-        <p className="m-0 text-xs/normal text-accent break-words">{m.webdavTestOk}</p>
+        <p className="m-0 text-xs/normal text-accent wrap-break-word">{m.webdavTestOk}</p>
       ) : null}
       {testState === 'fail' ? (
-        <p className="m-0 text-xs/normal text-[#c2410c] break-words">
+        <p className="m-0 text-xs/normal text-[#c2410c] wrap-break-word">
           {testError ?? m.webdavTestFail}
         </p>
       ) : null}
       {lastSummary !== null ? (
-        <div className="m-0 text-xs/normal text-muted break-words">
+        <div className="m-0 text-xs/normal text-muted wrap-break-word">
           <div>
             {m.webdavLastSummary}
             {lastAt !== null
@@ -363,17 +370,14 @@ export function WebDavModal() {
       <div className="flex items-center justify-end gap-2">
         <button
           type="button"
-          className="mr-auto py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"
+          className={`mr-auto ${ACTION_BTN_CLASS}`}
           disabled={testState === 'testing'}
           onClick={() => {
             setTestState('testing');
             setTestError(null);
             void testWebdavConnection(useAppStore.getState().webdav).then(
               () => setTestState('ok'),
-              (error: unknown) => {
-                setTestState('fail');
-                setTestError(error instanceof Error ? error.message : String(error));
-              },
+              failTest,
             );
           }}
         >
@@ -381,17 +385,13 @@ export function WebDavModal() {
         </button>
         <button
           type="button"
-          className="py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"
+          className={ACTION_BTN_CLASS}
           disabled={syncing}
           onClick={() => void syncWebdav()}
         >
           {syncing ? m.webdavSyncing : m.webdavSync}
         </button>
-        <button
-          type="button"
-          className="py-1.25 px-3 border border-border rounded-md text-xs whitespace-nowrap hover:enabled:bg-hover disabled:opacity-50 disabled:cursor-default"
-          onClick={() => setOpen(false)}
-        >
+        <button type="button" className={ACTION_BTN_CLASS} onClick={() => setOpen(false)}>
           {m.close}
         </button>
       </div>
