@@ -2,6 +2,8 @@
 
 # Xingwen
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
+
 [简体中文](./README.md) | **English**
 
 A cross-platform WYSIWYG Markdown desktop editor built with Tauri 2, React 19, ProseMirror, and CodeMirror 6.
@@ -125,4 +127,4 @@ All code, styles, and UI components in this repository are 100% clean-room origi
 
 ## License
 
-This project is licensed under the [MIT License](./LICENSE).
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) (permissive MIT-style terms for everyone except Anthropic, PBC and its affiliates).

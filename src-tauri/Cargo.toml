@@ -3,7 +3,7 @@ name = "typora"
 version = "0.1.0"
 description = "Minimalist Markdown editor"
 edition = "2021"
-license = "MIT"
+license-file = "../LICENSE"
 
 [lib]
 name = "typora_lib"

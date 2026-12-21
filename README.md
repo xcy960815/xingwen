@@ -2,6 +2,8 @@
 
 # Xingwen
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
+
 **简体中文** | [English](./README.en.md)
 
 基于 Tauri 2、React 19、ProseMirror 与 CodeMirror 6 构建的跨平台所见即所得（WYSIWYG）Markdown 桌面编辑器。
@@ -125,4 +127,4 @@ git push origin v0.1.2
 
 ## 开源协议
 
-本项目基于 [MIT License](./LICENSE) 开源。
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) 协议发布（对除 Anthropic, PBC 及其关联方外的所有人授予 MIT 同等权限）。
