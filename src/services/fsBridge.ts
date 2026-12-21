@@ -12,6 +12,7 @@ import type {
   Locale,
   UpdateInfo,
   WebDavConfig,
+  WebDavSyncPreview,
   WebDavSyncSummary,
   WorkspaceSearchMatch,
   WorkspaceSearchResult,
@@ -131,6 +132,19 @@ const WEBDAV_DESKTOP_ONLY = 'WebDAV sync is only available in the desktop app';
 export const testWebdavConnection = (config: WebDavConfig): Promise<void> =>
   isTauri()
     ? invoke<void>('webdav_test_connection', { config })
+    : Promise.reject(new Error(WEBDAV_DESKTOP_ONLY));
+
+export const listWebdavRemoteDirs = (config: WebDavConfig): Promise<string[]> =>
+  isTauri()
+    ? invoke<string[]>('webdav_list_remote_dirs', { config })
+    : Promise.reject(new Error(WEBDAV_DESKTOP_ONLY));
+
+export const previewWebdavSync = (
+  config: WebDavConfig,
+  localRoot: string,
+): Promise<WebDavSyncPreview> =>
+  isTauri()
+    ? invoke<WebDavSyncPreview>('webdav_preview_sync', { config, localRoot })
     : Promise.reject(new Error(WEBDAV_DESKTOP_ONLY));
 
 export const syncWebdavFolder = (

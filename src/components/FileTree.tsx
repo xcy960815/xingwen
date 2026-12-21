@@ -10,7 +10,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-import { flattenFiles } from '../services/files';
+import { flattenFiles, relativeParentFolder } from '../services/files';
 import { getMessages } from '../i18n';
 import type { FileEntry, FileSortBy, Locale, SortOrder } from '../types';
 import { useAppStore } from '../store/appStore';
@@ -40,15 +40,6 @@ function splitFileName(name: string): { stem: string; ext: string } {
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return { stem: name, ext: '' };
   return { stem: name.slice(0, dot), ext: name.slice(dot) };
-}
-
-function parentFolderName(entryPath: string, rootPath: string | null): string {
-  const slash = entryPath.lastIndexOf('/');
-  if (slash <= 0) return '';
-  const dirPath = entryPath.slice(0, slash);
-  const dirName = dirPath.slice(dirPath.lastIndexOf('/') + 1);
-  if (dirName) return dirName;
-  return rootPath ? rootPath.slice(rootPath.lastIndexOf('/') + 1) : '';
 }
 
 function compareEntries(a: FileEntry, b: FileEntry, by: FileSortBy, order: SortOrder): number {
@@ -334,17 +325,20 @@ export const FileTree = memo(function FileTree() {
           const renaming = renamingPath === entry.path;
           const active = filePath === entry.path;
           const { stem, ext } = splitFileName(entry.name);
-          const folder = parentFolderName(entry.path, folderPath);
+          const folder = relativeParentFolder(entry.path, folderPath);
           const date = formatArticleDate(entry.modifiedMs, locale);
           return (
             <div
               key={entry.path}
               data-active={active || undefined}
               className="group relative pt-2.75 px-4 pb-3 border-b border-border cursor-pointer select-none hover:bg-hover data-active:bg-active-bg data-active:hover:bg-active-bg"
+              title={folder ? `${folder}/${entry.name}` : entry.name}
               {...rowEvents(entry)}
             >
               <div className="flex items-center justify-between gap-2 mb-0.75 text-[11px] leading-[1.3] text-muted opacity-[0.78]">
-                <span className="min-w-0 truncate">{folder}</span>
+                <span className="min-w-0 truncate" title={folder}>
+                  {folder}
+                </span>
                 <span className="shrink-0 tabular-nums">{date}</span>
               </div>
               {renaming ? (

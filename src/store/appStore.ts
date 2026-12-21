@@ -852,6 +852,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ webdavSyncing: true, webdavLastError: null });
     try {
+      const preview = await fsBridge.previewWebdavSync(get().webdav, folderPath);
+      if (
+        preview.isFirstSync &&
+        (preview.toUpload > 0 || preview.toDownload > 0 || preview.conflicts > 0)
+      ) {
+        if (silent) {
+          set({ webdavSyncing: false });
+          return;
+        }
+        const ok = await openConfirmDialog(
+          getMessages(get().locale).webdavFirstSyncConfirm(
+            fileNameOf(folderPath),
+            get().webdav.remotePath.trim() || '/',
+            preview,
+          ),
+        );
+        if (!ok) {
+          set({ webdavSyncing: false });
+          return;
+        }
+      }
       const summary = await fsBridge.syncWebdavFolder(get().webdav, folderPath);
       await get().refreshFolder();
       const filePath = get().filePath;

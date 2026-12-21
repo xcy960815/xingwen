@@ -59,7 +59,9 @@ export function AppDialog() {
     >
       {request?.kind === 'confirm' ? (
         <>
-          <p className="m-0 text-[13px] text-fg leading-relaxed">{request.message}</p>
+          <p className="m-0 text-[13px] text-fg leading-relaxed whitespace-pre-line">
+            {request.message}
+          </p>
           <div className="flex justify-end gap-2">
             <button
               type="button"

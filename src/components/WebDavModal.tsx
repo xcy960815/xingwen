@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ClipboardPaste, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { ClipboardPaste, ExternalLink, Eye, EyeOff, FolderSearch } from 'lucide-react';
 import { getMessages } from '../i18n';
-import { openExternalUrl, testWebdavConnection } from '../services/fsBridge';
+import { listWebdavRemoteDirs, openExternalUrl, testWebdavConnection } from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
 import {
   DEFAULT_WEBDAV_REMOTE_PATH,
+  isWebdavReady,
   JIANGUOYUN_SAFETY_URL,
   JIANGUOYUN_WEBDAV_URL,
   type WebDavProvider,
@@ -38,6 +39,8 @@ export function WebDavModal() {
   const [showPassword, setShowPassword] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testError, setTestError] = useState<string | null>(null);
+  const [remoteDirs, setRemoteDirs] = useState<string[] | null>(null);
+  const [loadingDirs, setLoadingDirs] = useState(false);
   const [dailyDraft, setDailyDraft] = useState(
     webdav.syncDailyTime !== '' ? webdav.syncDailyTime : '22:00',
   );
@@ -46,11 +49,17 @@ export function WebDavModal() {
     if (!open) return;
     setTestState('idle');
     setTestError(null);
+    setRemoteDirs(null);
+    setLoadingDirs(false);
   }, [open]);
 
   const clearTest = () => {
     setTestState('idle');
     setTestError(null);
+  };
+  const clearDirsAndTest = () => {
+    setRemoteDirs(null);
+    clearTest();
   };
   const activeDaily = webdav.syncDailyTime !== '' ? webdav.syncDailyTime : dailyDraft;
   const [dailyHour = '22', dailyMinute = '00'] = activeDaily.split(':');
@@ -73,7 +82,24 @@ export function WebDavModal() {
         ...(webdav.url === JIANGUOYUN_WEBDAV_URL ? { url: '' } : {}),
       });
     }
+    clearDirsAndTest();
+  };
+
+  const loadRemoteDirs = () => {
+    setLoadingDirs(true);
     clearTest();
+    void listWebdavRemoteDirs(useAppStore.getState().webdav).then(
+      (dirs) => {
+        setLoadingDirs(false);
+        setRemoteDirs(dirs);
+      },
+      (error: unknown) => {
+        setLoadingDirs(false);
+        setRemoteDirs(null);
+        setTestState('fail');
+        setTestError(error instanceof Error ? error.message : String(error));
+      },
+    );
   };
 
   const pastePassword = () => {
@@ -82,7 +108,7 @@ export function WebDavModal() {
         const trimmed = text.trim();
         if (trimmed === '') return;
         updateWebdavConfig({ password: trimmed });
-        clearTest();
+        clearDirsAndTest();
       },
       () => undefined,
     );
@@ -143,7 +169,7 @@ export function WebDavModal() {
             className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
             onChange={(event) => {
               updateWebdavConfig({ url: event.target.value });
-              clearTest();
+              clearDirsAndTest();
             }}
           />
         </label>
@@ -157,7 +183,7 @@ export function WebDavModal() {
           className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
           onChange={(event) => {
             updateWebdavConfig({ username: event.target.value });
-            clearTest();
+            clearDirsAndTest();
           }}
         />
       </label>
@@ -170,7 +196,7 @@ export function WebDavModal() {
             className="w-full flex-1 min-w-0 text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
             onChange={(event) => {
               updateWebdavConfig({ password: event.target.value });
-              clearTest();
+              clearDirsAndTest();
             }}
           />
           {isJianguoyun ? (
@@ -195,15 +221,50 @@ export function WebDavModal() {
       </label>
       <label className="flex flex-col gap-1 text-[13px]">
         <span>{m.webdavRemotePath}</span>
-        <input
-          type="text"
-          value={webdav.remotePath}
-          className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
-          onChange={(event) => {
-            updateWebdavConfig({ remotePath: event.target.value });
-            clearTest();
-          }}
-        />
+        <span className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={webdav.remotePath}
+            className="w-full flex-1 min-w-0 text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
+            onChange={(event) => {
+              updateWebdavConfig({ remotePath: event.target.value });
+              clearTest();
+            }}
+          />
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 shrink-0 py-1.25 px-2.5 border border-border rounded-md text-xs text-muted whitespace-nowrap hover:enabled:bg-hover hover:enabled:text-fg disabled:opacity-50 disabled:cursor-default"
+            disabled={loadingDirs || !isWebdavReady(webdav)}
+            onClick={loadRemoteDirs}
+          >
+            <FolderSearch size={13} />
+            <span>{loadingDirs ? m.webdavLoadingDirs : m.webdavLoadDirs}</span>
+          </button>
+        </span>
+        {remoteDirs !== null && remoteDirs.length > 0 ? (
+          <div className="flex flex-col gap-1 pt-0.5">
+            <span className="text-xs/normal text-muted">{m.webdavSelectDirHint}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {remoteDirs.map((dir) => {
+                const selected = (webdav.remotePath.trim() || '/') === dir;
+                return (
+                  <button
+                    key={dir}
+                    type="button"
+                    aria-pressed={selected}
+                    className="py-0.75 px-2 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
+                    onClick={() => {
+                      updateWebdavConfig({ remotePath: dir });
+                      clearTest();
+                    }}
+                  >
+                    {dir}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         {isJianguoyun ? (
           <span className="text-xs/normal text-muted">{m.webdavJianguoyunRemoteHint}</span>
         ) : null}

@@ -5,7 +5,7 @@ use quick_xml::Reader;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -48,6 +48,18 @@ pub struct WebDavSyncSummary {
     pub downloaded: usize,
     pub deleted_remote: usize,
     pub conflicts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavSyncPreview {
+    pub is_first_sync: bool,
+    pub to_upload: usize,
+    pub to_download: usize,
+    pub to_delete_remote: usize,
+    pub conflicts: usize,
+    pub download_dirs: Vec<String>,
+    pub upload_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -805,14 +817,141 @@ async fn delete_remote(
     check_dav_status(response.status().as_u16(), "DELETE", url.path())
 }
 
+fn list_root_folders(xml: &str, base_dir_path: &str) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for entry in parse_propfind_xml(xml, base_dir_path).unwrap_or_default() {
+        if !entry.is_dir {
+            continue;
+        }
+        let trimmed = entry.path.trim_matches('/');
+        if trimmed.is_empty() || is_skipped_entry(trimmed) {
+            continue;
+        }
+        names.insert(trimmed.to_string());
+    }
+    let mut dirs = vec!["/".to_string()];
+    dirs.extend(names.into_iter().take(49).map(|name| format!("/{name}")));
+    dirs
+}
+
 fn suggest_root_folders(xml: &str, base_dir_path: &str) -> Vec<String> {
-    parse_propfind_xml(xml, base_dir_path)
-        .unwrap_or_default()
+    list_root_folders(xml, base_dir_path)
         .into_iter()
-        .filter(|entry| entry.is_dir)
-        .map(|entry| entry.path)
+        .filter(|path| path != "/")
+        .map(|path| path.trim_start_matches('/').to_string())
         .take(5)
         .collect()
+}
+
+fn parent_dir_label(rel: &str) -> String {
+    match rel.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_string(),
+        _ => "/".to_string(),
+    }
+}
+
+fn plan_sync_preview(
+    local: &BTreeMap<String, LocalFile>,
+    oversized: &HashSet<String>,
+    remote: &BTreeMap<String, RemoteFile>,
+    manifest: &BTreeMap<String, ManifestEntry>,
+) -> WebDavSyncPreview {
+    let mut keys: Vec<String> = local.keys().cloned().chain(remote.keys().cloned()).collect();
+    keys.sort();
+    keys.dedup();
+    let mut to_upload = 0usize;
+    let mut to_download = 0usize;
+    let mut to_delete_remote = 0usize;
+    let mut conflicts = 0usize;
+    let mut download_dirs = BTreeSet::new();
+    let mut upload_dirs = BTreeSet::new();
+    for key in keys {
+        if oversized.contains(&key) {
+            continue;
+        }
+        let local_sha = local.get(&key).map(|file| file.sha256.as_str());
+        let remote_fp = remote
+            .get(&key)
+            .map(|file| (file.etag.as_str(), file.modified.as_str()));
+        let prev = manifest.get(&key);
+        match decide_sync_action(local_sha, remote_fp, prev) {
+            SyncAction::Skip => {}
+            SyncAction::Upload => {
+                to_upload += 1;
+                upload_dirs.insert(parent_dir_label(&key));
+            }
+            SyncAction::Download => {
+                to_download += 1;
+                download_dirs.insert(parent_dir_label(&key));
+            }
+            SyncAction::DeleteRemote => {
+                to_delete_remote += 1;
+            }
+            SyncAction::ConflictOrMerge => {
+                conflicts += 1;
+                download_dirs.insert(parent_dir_label(&key));
+            }
+        }
+    }
+    WebDavSyncPreview {
+        is_first_sync: manifest.is_empty(),
+        to_upload,
+        to_download,
+        to_delete_remote,
+        conflicts,
+        download_dirs: download_dirs.into_iter().take(6).collect(),
+        upload_dirs: upload_dirs.into_iter().take(6).collect(),
+    }
+}
+
+#[tauri::command]
+pub async fn webdav_list_remote_dirs(config: WebDavConfig) -> Result<Vec<String>, String> {
+    let base = parse_http_url(&config.url)?;
+    let client = build_client()?;
+    let root = url_from_segments(&base, &[], true);
+    let (status, final_url, xml) = propfind(&client, &config, &root, "1").await?;
+    if status != 200 && status != 207 {
+        return Err(dav_status_error(status, "PROPFIND", root.path()));
+    }
+    Ok(list_root_folders(&xml, final_url.path()))
+}
+
+#[tauri::command]
+pub async fn webdav_preview_sync(
+    app: tauri::AppHandle,
+    config: WebDavConfig,
+    local_root: String,
+) -> Result<WebDavSyncPreview, String> {
+    let base = parse_http_url(&config.url)?;
+    let manifest_file = manifest_path(&app, &local_root, config.url.trim(), &config.remote_path)?;
+    let manifest = load_manifest(&manifest_file)?;
+    if !manifest.is_empty() {
+        return Ok(WebDavSyncPreview {
+            is_first_sync: false,
+            to_upload: 0,
+            to_download: 0,
+            to_delete_remote: 0,
+            conflicts: 0,
+            download_dirs: Vec::new(),
+            upload_dirs: Vec::new(),
+        });
+    }
+    let root = PathBuf::from(&local_root);
+    let (files, oversized) = collect_local(&root)?;
+    let client = build_client()?;
+    let remote_root = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
+    let mut remote = BTreeMap::new();
+    let mut existing_dirs = HashSet::new();
+    list_remote(
+        &client,
+        &config,
+        &remote_root,
+        true,
+        &mut remote,
+        &mut existing_dirs,
+    )
+    .await?;
+    Ok(plan_sync_preview(&files, &oversized, &remote, &manifest))
 }
 
 async fn list_remote(
@@ -1449,6 +1588,63 @@ mod tests {
 </d:multistatus>"#;
         assert_eq!(suggest_root_folders(dav, "/dav/"), vec!["Notes", "Xingwen"]);
         assert_eq!(suggest_root_folders("invalid xml", "/dav/"), Vec::<String>::new());
+        assert_eq!(list_root_folders(dav, "/dav/"), vec!["/", "/Notes", "/Xingwen"]);
+        assert_eq!(list_root_folders("invalid xml", "/dav/"), vec!["/"]);
+    }
+
+    #[test]
+    fn plan_sync_preview_counts_and_groups_dirs() {
+        let mut local = BTreeMap::new();
+        local.insert(
+            "note/a.md".to_string(),
+            LocalFile {
+                path: PathBuf::from("note/a.md"),
+                sha256: "sha-a".to_string(),
+            },
+        );
+        local.insert(
+            "root.md".to_string(),
+            LocalFile {
+                path: PathBuf::from("root.md"),
+                sha256: "sha-r".to_string(),
+            },
+        );
+        let mut remote = BTreeMap::new();
+        remote.insert(
+            "Typora/note/b.md".to_string(),
+            RemoteFile {
+                etag: "e-b".to_string(),
+                modified: String::new(),
+            },
+        );
+        remote.insert(
+            "Typora/note/c.md".to_string(),
+            RemoteFile {
+                etag: "e-c".to_string(),
+                modified: String::new(),
+            },
+        );
+        remote.insert(
+            "note/a.md".to_string(),
+            RemoteFile {
+                etag: "e-a".to_string(),
+                modified: String::new(),
+            },
+        );
+        let manifest = BTreeMap::new();
+        let preview = plan_sync_preview(&local, &HashSet::new(), &remote, &manifest);
+        assert_eq!(
+            preview,
+            WebDavSyncPreview {
+                is_first_sync: true,
+                to_upload: 1,
+                to_download: 2,
+                to_delete_remote: 0,
+                conflicts: 1,
+                download_dirs: vec!["Typora/note".to_string(), "note".to_string()],
+                upload_dirs: vec!["/".to_string()],
+            }
+        );
     }
 
     #[test]

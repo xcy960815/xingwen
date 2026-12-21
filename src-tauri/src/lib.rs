@@ -60,6 +60,8 @@ pub fn run() {
             take_pending_open_files,
             menu::sync_menu,
             webdav::webdav_test_connection,
+            webdav::webdav_list_remote_dirs,
+            webdav::webdav_preview_sync,
             webdav::webdav_sync_folder,
             webdav::webdav_sync_file,
         ])

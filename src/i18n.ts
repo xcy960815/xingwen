@@ -1,4 +1,4 @@
-import type { Locale, WebDavSyncSummary } from './types';
+import type { Locale, WebDavSyncPreview, WebDavSyncSummary } from './types';
 
 export const WELCOME_MARKDOWN: Record<Locale, string> = {
   'zh-CN': `# 欢迎使用 Xingwen
@@ -213,6 +213,23 @@ const zhCN = {
   webdavUsername: '账号',
   webdavPassword: '密码 / 应用密码',
   webdavRemotePath: '远端目录',
+  webdavLoadDirs: '读取目录',
+  webdavLoadingDirs: '读取中…',
+  webdavSelectDirHint: '点击选择远端目录：',
+  webdavFirstSyncConfirm: (localName: string, remotePath: string, preview: WebDavSyncPreview) => {
+    const lines = [
+      `首次同步「${localName}」↔ 远端「${remotePath}」：`,
+      `预计上传 ${preview.toUpload} 个，下载 ${preview.toDownload} 个，冲突 ${preview.conflicts} 个。`,
+    ];
+    if (preview.downloadDirs.length > 0) {
+      lines.push(`将从远端下载的目录：${preview.downloadDirs.join('、')}`);
+    }
+    if (preview.uploadDirs.length > 0) {
+      lines.push(`将上传至远端的目录：${preview.uploadDirs.join('、')}`);
+    }
+    lines.push('请确认映射无误后继续（如发现意外目录请取消并调整远端目录）。');
+    return lines.join('\n');
+  },
   webdavAutoSync: '保存文件后自动同步',
   webdavAutoSyncHint: '保存时仅快速上传当前文件，避免频繁全量扫描触发限流',
   webdavIntervalSync: '定时同步',
@@ -439,6 +456,23 @@ const en: Messages = {
   webdavUsername: 'Username',
   webdavPassword: 'Password / app password',
   webdavRemotePath: 'Remote folder',
+  webdavLoadDirs: 'Browse',
+  webdavLoadingDirs: 'Loading…',
+  webdavSelectDirHint: 'Choose a remote folder:',
+  webdavFirstSyncConfirm: (localName: string, remotePath: string, preview: WebDavSyncPreview) => {
+    const lines = [
+      `First sync "${localName}" ↔ remote "${remotePath}":`,
+      `Upload ${preview.toUpload}, download ${preview.toDownload}, conflicts ${preview.conflicts}.`,
+    ];
+    if (preview.downloadDirs.length > 0) {
+      lines.push(`Folders to download: ${preview.downloadDirs.join(', ')}`);
+    }
+    if (preview.uploadDirs.length > 0) {
+      lines.push(`Folders to upload: ${preview.uploadDirs.join(', ')}`);
+    }
+    lines.push('Confirm this mapping before continuing.');
+    return lines.join('\n');
+  },
   webdavAutoSync: 'Sync automatically after saving',
   webdavAutoSyncHint:
     'Uploads only the saved file to avoid rate limits from frequent full folder scans',

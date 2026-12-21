@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as dialogs from '../../components/AppDialog';
+import * as fsBridge from '../../services/fsBridge';
+import { relativeParentFolder } from '../../services/files';
 import { readTextFile } from '../../services/fsBridge';
 import { getMessages, WELCOME_MARKDOWN } from '../../i18n';
 import { extractOutlineFromMarkdown } from '../../markdown/outline';
@@ -219,5 +221,79 @@ describe('update check preferences', () => {
       preferences: { updateCheckIntervalHours: 12 },
     });
     useAppStore.getState().updatePreferences({ updateCheckIntervalHours: 4 });
+  });
+});
+
+describe('webdav first sync confirmation and relative folder display', () => {
+  beforeEach(() => {
+    resetStore();
+    vi.restoreAllMocks();
+    useAppStore.setState({
+      folderPath: '/Users/demo/nutstore',
+      webdavModalOpen: false,
+      webdavSyncing: false,
+      webdav: {
+        provider: 'jianguoyun',
+        url: JIANGUOYUN_WEBDAV_URL,
+        username: 'user@example.com',
+        password: 'app-password',
+        remotePath: '/',
+        autoSyncOnSave: false,
+        syncIntervalMinutes: 0,
+        syncDailyTime: '',
+      },
+    });
+  });
+
+  it('skips silent sync, aborts on cancel, and proceeds on confirm for first sync', async () => {
+    const previewSpy = vi.spyOn(fsBridge, 'previewWebdavSync').mockResolvedValue({
+      isFirstSync: true,
+      toUpload: 1,
+      toDownload: 5,
+      toDeleteRemote: 0,
+      conflicts: 0,
+      downloadDirs: ['Typora/note'],
+      uploadDirs: ['note'],
+    });
+    const syncSpy = vi.spyOn(fsBridge, 'syncWebdavFolder').mockResolvedValue({
+      uploaded: 1,
+      downloaded: 5,
+      deletedRemote: 0,
+      conflicts: [],
+    });
+    const refreshSpy = vi.spyOn(useAppStore.getState(), 'refreshFolder').mockResolvedValue();
+    const confirmSpy = vi
+      .spyOn(dialogs, 'openConfirmDialog')
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    await useAppStore.getState().syncWebdav({ silent: true });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().webdavSyncing).toBe(false);
+
+    await useAppStore.getState().syncWebdav();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().webdavSyncing).toBe(false);
+
+    await useAppStore.getState().syncWebdav();
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(previewSpy).toHaveBeenCalledTimes(3);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats relative parent folders to distinguish nested same-name directories', () => {
+    expect(relativeParentFolder('/Users/demo/nutstore/readme.md', '/Users/demo/nutstore')).toBe(
+      'nutstore',
+    );
+    expect(relativeParentFolder('/Users/demo/nutstore/note/a.md', '/Users/demo/nutstore')).toBe(
+      'note',
+    );
+    expect(
+      relativeParentFolder('/Users/demo/nutstore/Typora/note/a.md', '/Users/demo/nutstore'),
+    ).toBe('Typora/note');
+    expect(relativeParentFolder('C:\\notes\\Typora\\note\\a.md', 'C:\\notes')).toBe('Typora/note');
   });
 });

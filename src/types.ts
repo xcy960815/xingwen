@@ -110,6 +110,16 @@ export interface WebDavSyncSummary {
   conflicts: string[];
 }
 
+export interface WebDavSyncPreview {
+  isFirstSync: boolean;
+  toUpload: number;
+  toDownload: number;
+  toDeleteRemote: number;
+  conflicts: number;
+  downloadDirs: string[];
+  uploadDirs: string[];
+}
+
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string;
