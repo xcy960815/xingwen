@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { ClipboardPaste, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { getMessages } from '../i18n';
-import { testWebdavConnection } from '../services/fsBridge';
+import { openExternalUrl, testWebdavConnection } from '../services/fsBridge';
 import { useAppStore } from '../store/appStore';
+import {
+  DEFAULT_WEBDAV_REMOTE_PATH,
+  JIANGUOYUN_SAFETY_URL,
+  JIANGUOYUN_WEBDAV_URL,
+  type WebDavProvider,
+} from '../types';
 import { Modal } from './ui/Dialog';
 import { Select } from './ui/Select';
 import { Switch } from './ui/Switch';
@@ -48,6 +54,39 @@ export function WebDavModal() {
   };
   const activeDaily = webdav.syncDailyTime !== '' ? webdav.syncDailyTime : dailyDraft;
   const [dailyHour = '22', dailyMinute = '00'] = activeDaily.split(':');
+  const isJianguoyun = webdav.provider === 'jianguoyun';
+
+  const switchProvider = (next: WebDavProvider) => {
+    if (next === webdav.provider) return;
+    if (next === 'jianguoyun') {
+      const trimmedRemote = webdav.remotePath.trim();
+      updateWebdavConfig({
+        provider: 'jianguoyun',
+        url: JIANGUOYUN_WEBDAV_URL,
+        ...(trimmedRemote === '' || trimmedRemote === '/'
+          ? { remotePath: DEFAULT_WEBDAV_REMOTE_PATH }
+          : {}),
+      });
+    } else {
+      updateWebdavConfig({
+        provider: 'custom',
+        ...(webdav.url === JIANGUOYUN_WEBDAV_URL ? { url: '' } : {}),
+      });
+    }
+    clearTest();
+  };
+
+  const pastePassword = () => {
+    void navigator.clipboard.readText().then(
+      (text) => {
+        const trimmed = text.trim();
+        if (trimmed === '') return;
+        updateWebdavConfig({ password: trimmed });
+        clearTest();
+      },
+      () => undefined,
+    );
+  };
 
   return (
     <Modal
@@ -56,23 +95,64 @@ export function WebDavModal() {
       title={m.webdavTitle}
       contentClassName="flex flex-col gap-3 w-115 max-w-[calc(100vw-48px)] max-h-[calc(100vh-72px)] overflow-auto pt-4.5 px-5.5 pb-4"
     >
+      <div className="flex items-center justify-between gap-4 text-[13px]">
+        <span>{m.webdavProvider}</span>
+        <div className="flex items-center gap-1.5">
+          {(
+            [
+              ['jianguoyun', m.webdavProviderJianguoyun],
+              ['custom', m.webdavProviderCustom],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className="py-1 px-2.5 border border-border rounded-md text-xs text-muted hover:text-fg hover:bg-hover aria-pressed:text-accent aria-pressed:border-accent aria-pressed:bg-active-bg"
+              aria-pressed={webdav.provider === id}
+              onClick={() => switchProvider(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {isJianguoyun ? (
+        <div className="bg-sidebar border border-border rounded-lg p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 py-1.25 px-3 border border-accent rounded-md text-xs text-accent bg-active-bg hover:bg-hover"
+              onClick={() => void openExternalUrl(JIANGUOYUN_SAFETY_URL)}
+            >
+              <span>{m.webdavJianguoyunAuthBtn}</span>
+              <ExternalLink size={13} />
+            </button>
+            <span className="text-xs text-muted font-mono">dav.jianguoyun.com</span>
+          </div>
+          <p className="m-0 text-xs/normal text-muted whitespace-pre-line">
+            {m.webdavJianguoyunGuide}
+          </p>
+        </div>
+      ) : (
+        <label className="flex flex-col gap-1 text-[13px]">
+          <span>{m.webdavServerUrl}</span>
+          <input
+            type="text"
+            placeholder="https://dav.example.com/dav/"
+            value={webdav.url}
+            className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
+            onChange={(event) => {
+              updateWebdavConfig({ url: event.target.value });
+              clearTest();
+            }}
+          />
+        </label>
+      )}
       <label className="flex flex-col gap-1 text-[13px]">
-        <span>{m.webdavServerUrl}</span>
+        <span>{isJianguoyun ? m.webdavJianguoyunEmail : m.webdavUsername}</span>
         <input
           type="text"
-          placeholder="https://dav.jianguoyun.com/dav/"
-          value={webdav.url}
-          className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
-          onChange={(event) => {
-            updateWebdavConfig({ url: event.target.value });
-            clearTest();
-          }}
-        />
-      </label>
-      <label className="flex flex-col gap-1 text-[13px]">
-        <span>{m.webdavUsername}</span>
-        <input
-          type="text"
+          placeholder={isJianguoyun ? m.webdavJianguoyunEmailPlaceholder : undefined}
           value={webdav.username}
           className="w-full text-[13px] text-fg bg-bg border border-border rounded-md py-1.25 px-2 outline-none focus:border-accent"
           onChange={(event) => {
@@ -82,7 +162,7 @@ export function WebDavModal() {
         />
       </label>
       <label className="flex flex-col gap-1 text-[13px]">
-        <span>{m.webdavPassword}</span>
+        <span>{isJianguoyun ? m.webdavJianguoyunPassword : m.webdavPassword}</span>
         <span className="flex items-center gap-1.5">
           <input
             type={showPassword ? 'text' : 'password'}
@@ -93,6 +173,16 @@ export function WebDavModal() {
               clearTest();
             }}
           />
+          {isJianguoyun ? (
+            <button
+              type="button"
+              className="inline-flex items-center justify-center size-7 shrink-0 border border-border rounded-md text-muted hover:bg-hover hover:text-fg"
+              title={m.webdavPastePassword}
+              onClick={pastePassword}
+            >
+              <ClipboardPaste size={14} />
+            </button>
+          ) : null}
           <button
             type="button"
             className="inline-flex items-center justify-center size-7 shrink-0 border border-border rounded-md text-muted hover:bg-hover hover:text-fg"
@@ -114,14 +204,20 @@ export function WebDavModal() {
             clearTest();
           }}
         />
+        {isJianguoyun ? (
+          <span className="text-xs/normal text-muted">{m.webdavJianguoyunRemoteHint}</span>
+        ) : null}
       </label>
-      <div className="flex items-center justify-between gap-4 text-[13px]">
-        <span>{m.webdavAutoSync}</span>
-        <Switch
-          checked={webdav.autoSyncOnSave}
-          onCheckedChange={(checked) => updateWebdavConfig({ autoSyncOnSave: checked })}
-          ariaLabel={m.webdavAutoSync}
-        />
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-4 text-[13px]">
+          <span>{m.webdavAutoSync}</span>
+          <Switch
+            checked={webdav.autoSyncOnSave}
+            onCheckedChange={(checked) => updateWebdavConfig({ autoSyncOnSave: checked })}
+            ariaLabel={m.webdavAutoSync}
+          />
+        </div>
+        <p className="m-0 text-xs/normal text-muted">{m.webdavAutoSyncHint}</p>
       </div>
       <div className="flex items-center justify-between gap-4 text-[13px]">
         <span>{m.webdavIntervalSync}</span>

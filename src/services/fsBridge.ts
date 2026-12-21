@@ -141,6 +141,15 @@ export const syncWebdavFolder = (
     ? invoke<WebDavSyncSummary>('webdav_sync_folder', { config, localRoot })
     : Promise.reject(new Error(WEBDAV_DESKTOP_ONLY));
 
+export const syncWebdavFile = (
+  config: WebDavConfig,
+  localRoot: string,
+  filePath: string,
+): Promise<WebDavSyncSummary> =>
+  isTauri()
+    ? invoke<WebDavSyncSummary>('webdav_sync_file', { config, localRoot, filePath })
+    : Promise.reject(new Error(WEBDAV_DESKTOP_ONLY));
+
 let pendingUpdate: Update | null = null;
 
 export const checkForAppUpdate = async (): Promise<UpdateInfo> => {

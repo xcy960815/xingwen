@@ -78,7 +78,14 @@ export interface ImageAssetOptions {
   addDotSlash: boolean;
 }
 
+export const WEBDAV_PROVIDERS = ['jianguoyun', 'custom'] as const;
+export type WebDavProvider = (typeof WEBDAV_PROVIDERS)[number];
+export const JIANGUOYUN_WEBDAV_URL = 'https://dav.jianguoyun.com/dav/';
+export const JIANGUOYUN_SAFETY_URL = 'https://www.jianguoyun.com/d/home#/safety';
+export const DEFAULT_WEBDAV_REMOTE_PATH = '/Xingwen';
+
 export interface WebDavConfig {
+  provider: WebDavProvider;
   url: string;
   username: string;
   password: string;
@@ -86,6 +93,13 @@ export interface WebDavConfig {
   autoSyncOnSave: boolean;
   syncIntervalMinutes: number;
   syncDailyTime: string;
+}
+
+export function isWebdavReady(config: WebDavConfig): boolean {
+  return (
+    config.url.trim() !== '' &&
+    (config.provider !== 'jianguoyun' || (config.username.trim() !== '' && config.password !== ''))
+  );
 }
 
 export interface WebDavSyncSummary {

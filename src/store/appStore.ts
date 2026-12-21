@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 import { getMessages, WELCOME_MARKDOWN } from '../i18n';
-import { THEMES, IMAGE_ACTIONS } from '../types';
+import {
+  DEFAULT_WEBDAV_REMOTE_PATH,
+  IMAGE_ACTIONS,
+  isWebdavReady,
+  JIANGUOYUN_WEBDAV_URL,
+  THEMES,
+  WEBDAV_PROVIDERS,
+} from '../types';
 import type {
   AppPreferences,
   DocumentStats,
@@ -80,10 +87,11 @@ const DEFAULT_PREFS: StoredPrefs = {
   lastFilePath: null,
   scrollPositions: {},
   webdav: {
-    url: '',
+    provider: 'jianguoyun',
+    url: JIANGUOYUN_WEBDAV_URL,
     username: '',
     password: '',
-    remotePath: '/Typora',
+    remotePath: DEFAULT_WEBDAV_REMOTE_PATH,
     autoSyncOnSave: false,
     syncIntervalMinutes: 0,
     syncDailyTime: '',
@@ -193,23 +201,37 @@ function loadPrefs(): StoredPrefs {
       lastFilePath,
       parsed.lastScrollTop,
     ),
-    webdav: {
-      url: strOr(w.url, ''),
-      username: strOr(w.username, ''),
-      password: strOr(w.password, ''),
-      remotePath:
-        typeof w.remotePath === 'string' && w.remotePath.trim() !== '' ? w.remotePath : '/Typora',
-      autoSyncOnSave: w.autoSyncOnSave === true,
-      syncIntervalMinutes:
-        typeof w.syncIntervalMinutes === 'number' &&
-        WEBDAV_INTERVAL_OPTIONS.has(w.syncIntervalMinutes)
-          ? w.syncIntervalMinutes
-          : 0,
-      syncDailyTime:
-        typeof w.syncDailyTime === 'string' && DAILY_TIME_RE.test(w.syncDailyTime)
-          ? w.syncDailyTime
-          : '',
-    },
+    webdav: (() => {
+      const rawUrl = strOr(w.url, '');
+      const provider =
+        WEBDAV_PROVIDERS.find((item) => item === w.provider) ??
+        (rawUrl.trim() === '' ||
+        rawUrl.trim().toLowerCase().startsWith('https://dav.jianguoyun.com')
+          ? 'jianguoyun'
+          : 'custom');
+      const url =
+        provider === 'jianguoyun' && rawUrl.trim() === '' ? JIANGUOYUN_WEBDAV_URL : rawUrl;
+      return {
+        provider,
+        url,
+        username: strOr(w.username, ''),
+        password: strOr(w.password, ''),
+        remotePath:
+          typeof w.remotePath === 'string' && w.remotePath.trim() !== ''
+            ? w.remotePath
+            : DEFAULT_WEBDAV_REMOTE_PATH,
+        autoSyncOnSave: w.autoSyncOnSave === true,
+        syncIntervalMinutes:
+          typeof w.syncIntervalMinutes === 'number' &&
+          WEBDAV_INTERVAL_OPTIONS.has(w.syncIntervalMinutes)
+            ? w.syncIntervalMinutes
+            : 0,
+        syncDailyTime:
+          typeof w.syncDailyTime === 'string' && DAILY_TIME_RE.test(w.syncDailyTime)
+            ? w.syncDailyTime
+            : '',
+      };
+    })(),
     ignoredUpdateVersion: strOr(parsed.ignoredUpdateVersion, ''),
   };
 }
@@ -380,6 +402,7 @@ interface AppState extends StoredPrefs, TabContent {
   setWebdavModalOpen: (open: boolean) => void;
   updateWebdavConfig: (patch: Partial<WebDavConfig>) => void;
   syncWebdav: (opts?: { silent?: boolean }) => Promise<void>;
+  syncWebdavFile: (filePath: string) => Promise<void>;
   updateInfo: UpdateInfo | null;
   updateModalOpen: boolean;
   updateChecking: boolean;
@@ -595,12 +618,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!silent) get().showToast(getMessages(get().locale).saved);
     if (saveAs || filePath === null) await get().refreshFolder();
     const state = get();
-    if (
-      state.webdav.autoSyncOnSave &&
-      state.webdav.url.trim() !== '' &&
-      state.folderPath !== null
-    ) {
-      void state.syncWebdav();
+    if (state.webdav.autoSyncOnSave && isWebdavReady(state.webdav) && state.folderPath !== null) {
+      void state.syncWebdavFile(path);
     }
   },
 
@@ -812,7 +831,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncWebdav: async (opts) => {
     const silent = opts?.silent === true;
     if (get().webdavSyncing) return;
-    if (get().webdav.url.trim() === '') {
+    if (!isWebdavReady(get().webdav)) {
       if (!silent) set({ webdavModalOpen: true });
       return;
     }
@@ -850,6 +869,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       const message = errMsg(error);
       set({ webdavSyncing: false, webdavLastError: message });
       get().showToast(message);
+    }
+  },
+  syncWebdavFile: async (filePath) => {
+    if (get().webdavSyncing || !isWebdavReady(get().webdav)) return;
+    const folderPath = get().folderPath;
+    if (folderPath === null) return;
+    set({ webdavSyncing: true, webdavLastError: null });
+    try {
+      const summary = await fsBridge.syncWebdavFile(get().webdav, folderPath, filePath);
+      if (summary.uploaded > 0) {
+        set({ webdavLastSyncAt: Date.now(), webdavLastSummary: summary, webdavLastError: null });
+      }
+    } catch (error: unknown) {
+      const message = errMsg(error);
+      set({ webdavLastError: message });
+      get().showToast(message);
+    } finally {
+      set({ webdavSyncing: false });
     }
   },
   checkForUpdates: async (opts) => {

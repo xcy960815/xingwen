@@ -61,6 +61,7 @@ pub fn run() {
             menu::sync_menu,
             webdav::webdav_test_connection,
             webdav::webdav_sync_folder,
+            webdav::webdav_sync_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

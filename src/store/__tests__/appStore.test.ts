@@ -4,6 +4,7 @@ import { readTextFile } from '../../services/fsBridge';
 import { getMessages, WELCOME_MARKDOWN } from '../../i18n';
 import { extractOutlineFromMarkdown } from '../../markdown/outline';
 import { computeDocumentStats } from '../../markdown/stats';
+import { DEFAULT_WEBDAV_REMOTE_PATH, isWebdavReady, JIANGUOYUN_WEBDAV_URL } from '../../types';
 import { useAppStore } from '../appStore';
 
 const PREFS_KEY = 'typora_prefs_v2';
@@ -153,5 +154,54 @@ describe('document lifecycle', () => {
     } finally {
       prompt.mockRestore();
     }
+  });
+});
+
+describe('webdav provider config', () => {
+  beforeEach(() => {
+    resetStore();
+    useAppStore.setState({
+      webdavModalOpen: false,
+      webdavSyncing: false,
+      webdav: {
+        provider: 'jianguoyun',
+        url: JIANGUOYUN_WEBDAV_URL,
+        username: '',
+        password: '',
+        remotePath: DEFAULT_WEBDAV_REMOTE_PATH,
+        autoSyncOnSave: false,
+        syncIntervalMinutes: 0,
+        syncDailyTime: '',
+      },
+    });
+  });
+
+  it('requires email and app password for jianguoyun and only url for custom', () => {
+    const base = useAppStore.getState().webdav;
+    expect(isWebdavReady(base)).toBe(false);
+    expect(isWebdavReady({ ...base, username: 'user@example.com' })).toBe(false);
+    expect(isWebdavReady({ ...base, password: 'app-password' })).toBe(false);
+    expect(isWebdavReady({ ...base, username: 'user@example.com', password: 'app-password' })).toBe(
+      true,
+    );
+    expect(
+      isWebdavReady({ ...base, provider: 'custom', url: 'https://dav.example.com/dav/' }),
+    ).toBe(true);
+    expect(isWebdavReady({ ...base, provider: 'custom', url: '   ' })).toBe(false);
+  });
+
+  it('persists provider updates and opens the modal when syncing incomplete config', async () => {
+    await useAppStore.getState().syncWebdav();
+    expect(useAppStore.getState().webdavModalOpen).toBe(true);
+
+    useAppStore
+      .getState()
+      .updateWebdavConfig({ provider: 'custom', url: 'https://dav.example.com' });
+    const raw = localStorage.getItem(PREFS_KEY);
+    expect(raw).not.toBeNull();
+    if (raw === null) return;
+    expect(JSON.parse(raw)).toMatchObject({
+      webdav: { provider: 'custom', url: 'https://dav.example.com' },
+    });
   });
 });

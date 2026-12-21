@@ -594,10 +594,8 @@ async fn mkcol(client: &reqwest::Client, config: &WebDavConfig, url: &Url) -> Re
     let code = response.status().as_u16();
     if (200..300).contains(&code) || code == 301 || code == 405 || code == 409 {
         Ok(())
-    } else if code == 401 || code == 403 {
-        Err("WebDAV authentication failed".to_string())
     } else {
-        Err(format!("MKCOL {} failed ({code})", url.path()))
+        Err(dav_status_error(code, "MKCOL", url.path()))
     }
 }
 
@@ -631,13 +629,28 @@ async fn ensure_parents(
     Ok(())
 }
 
+fn dav_status_error(code: u16, op: &str, path: &str) -> String {
+    match code {
+        401 => {
+            "WebDAV authentication failed (401): please check your username and app password"
+                .to_string()
+        }
+        403 => {
+            "WebDAV permission denied or quota exceeded (403): ensure the remote folder exists and check your monthly traffic quota"
+                .to_string()
+        }
+        429 | 503 => {
+            format!("WebDAV rate limited ({code}): too many requests, please try again later")
+        }
+        _ => format!("{op} {path} failed ({code})"),
+    }
+}
+
 fn check_dav_status(code: u16, op: &str, path: &str) -> Result<(), String> {
-    if code == 401 || code == 403 {
-        Err("WebDAV authentication failed".to_string())
-    } else if !(200..300).contains(&code) {
-        Err(format!("{op} {path} failed ({code})"))
-    } else {
+    if (200..300).contains(&code) {
         Ok(())
+    } else {
+        Err(dav_status_error(code, op, path))
     }
 }
 
@@ -671,12 +684,12 @@ async fn fill_fingerprint(
     ))
 }
 
-async fn put_file(
+async fn put_file_raw(
     client: &reqwest::Client,
     config: &WebDavConfig,
     url: &Url,
     bytes: Vec<u8>,
-) -> Result<(String, String), String> {
+) -> Result<Result<(String, String), u16>, String> {
     let response = client
         .put(url.as_str())
         .basic_auth(&config.username, Some(&config.password))
@@ -684,10 +697,54 @@ async fn put_file(
         .send()
         .await
         .map_err(|err| err.to_string())?;
-    check_dav_status(response.status().as_u16(), "PUT", url.path())?;
+    let code = response.status().as_u16();
+    if !(200..300).contains(&code) {
+        return Ok(Err(code));
+    }
     let etag = header_value(&response, "etag");
     let modified = header_value(&response, "last-modified");
-    fill_fingerprint(client, config, url, etag, modified).await
+    Ok(Ok(fill_fingerprint(client, config, url, etag, modified).await?))
+}
+
+async fn put_file(
+    client: &reqwest::Client,
+    config: &WebDavConfig,
+    url: &Url,
+    bytes: Vec<u8>,
+) -> Result<(String, String), String> {
+    match put_file_raw(client, config, url, bytes).await? {
+        Ok(fp) => Ok(fp),
+        Err(code) => Err(dav_status_error(code, "PUT", url.path())),
+    }
+}
+
+fn resolve_relative_sync_path(root: &Path, file_path: &Path) -> Result<Option<String>, String> {
+    if !root.is_dir() {
+        return Err(format!("not a directory: {}", root.display()));
+    }
+    if !file_path.is_file() {
+        return Ok(None);
+    }
+    let canon_root = fs::canonicalize(root).map_err(|err| err.to_string())?;
+    let canon_file = fs::canonicalize(file_path).map_err(|err| err.to_string())?;
+    let Ok(rel_path) = canon_file.strip_prefix(&canon_root) else {
+        return Ok(None);
+    };
+    let mut parts = Vec::new();
+    for component in rel_path.components() {
+        let name = component.as_os_str().to_string_lossy();
+        if is_skipped_entry(&name) {
+            return Ok(None);
+        }
+        parts.push(name.into_owned());
+    }
+    if parts.is_empty() || parts.len() > MAX_DEPTH {
+        return Ok(None);
+    }
+    if !is_sync_ext(parts.last().unwrap()) {
+        return Ok(None);
+    }
+    Ok(Some(parts.join("/")))
 }
 
 async fn get_file(
@@ -751,8 +808,8 @@ async fn list_remote(
     let mut stack = vec![(root_url.clone(), String::new(), 1usize)];
     while let Some((dir_url, prefix, depth)) = stack.pop() {
         let (status, final_url, xml) = propfind(client, config, &dir_url, "1").await?;
-        if status == 401 || status == 403 {
-            return Err("WebDAV authentication failed".to_string());
+        if matches!(status, 401 | 403 | 429 | 503) {
+            return Err(dav_status_error(status, "PROPFIND", dir_url.path()));
         }
         if status == 404 {
             if depth == 1 && allow_missing_root {
@@ -761,7 +818,7 @@ async fn list_remote(
             return Err(format!("WebDAV remote path not found (404): {}", dir_url.path()));
         }
         if status != 207 && status != 200 {
-            return Err(format!("PROPFIND {} failed ({status})", dir_url.path()));
+            return Err(dav_status_error(status, "PROPFIND", dir_url.path()));
         }
         for entry in parse_propfind_xml(&xml, final_url.path())? {
             let rel = if prefix.is_empty() {
@@ -798,8 +855,8 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     let client = build_client()?;
     let remote = url_from_segments(&base, &normalized_segments(&config.remote_path), true);
     let (status, _, _) = propfind(&client, &config, &remote, "0").await?;
-    if status == 401 || status == 403 {
-        return Err("WebDAV authentication failed".to_string());
+    if matches!(status, 401 | 403 | 429 | 503) {
+        return Err(dav_status_error(status, "PROPFIND", remote.path()));
     }
     if status == 207 || status == 200 {
         return Ok(());
@@ -807,15 +864,76 @@ pub async fn webdav_test_connection(config: WebDavConfig) -> Result<(), String> 
     if status == 404 {
         let root = url_from_segments(&base, &[], true);
         let (base_status, _, _) = propfind(&client, &config, &root, "0").await?;
-        if base_status == 401 || base_status == 403 {
-            return Err("WebDAV authentication failed".to_string());
+        if matches!(base_status, 401 | 403 | 429 | 503) {
+            return Err(dav_status_error(base_status, "PROPFIND", root.path()));
         }
         if base_status == 207 || base_status == 200 {
             return Ok(());
         }
-        return Err(format!("WebDAV endpoint returned {base_status}"));
+        return Err(dav_status_error(base_status, "PROPFIND", root.path()));
     }
-    Err(format!("WebDAV endpoint returned {status}"))
+    Err(dav_status_error(status, "PROPFIND", remote.path()))
+}
+
+#[tauri::command]
+pub async fn webdav_sync_file(
+    app: tauri::AppHandle,
+    config: WebDavConfig,
+    local_root: String,
+    file_path: String,
+) -> Result<WebDavSyncSummary, String> {
+    let base = parse_http_url(&config.url)?;
+    let empty_summary = WebDavSyncSummary {
+        uploaded: 0,
+        downloaded: 0,
+        deleted_remote: 0,
+        conflicts: Vec::new(),
+    };
+    let root = PathBuf::from(&local_root);
+    let target = PathBuf::from(&file_path);
+    let Some(rel) = resolve_relative_sync_path(&root, &target)? else {
+        return Ok(empty_summary);
+    };
+    let meta = fs::metadata(&target).map_err(|err| err.to_string())?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Ok(empty_summary);
+    }
+    let bytes = fs::read(&target).map_err(|err| err.to_string())?;
+    let sha = sha256_hex(&bytes);
+    let manifest_file = manifest_path(&app, &local_root, config.url.trim(), &config.remote_path)?;
+    let mut manifest = load_manifest(&manifest_file)?;
+    if manifest
+        .get(&rel)
+        .is_some_and(|entry| entry.local_sha256 == sha)
+    {
+        return Ok(empty_summary);
+    }
+    let client = build_client()?;
+    let file_url = remote_file_url(&base, &config.remote_path, &rel);
+    let (etag, modified) = match put_file_raw(&client, &config, &file_url, bytes.clone()).await? {
+        Ok(fp) => fp,
+        Err(404 | 409) => {
+            let mut made = HashSet::new();
+            ensure_parents(&client, &config, &base, &config.remote_path, &rel, &mut made).await?;
+            put_file(&client, &config, &file_url, bytes).await?
+        }
+        Err(code) => return Err(dav_status_error(code, "PUT", file_url.path())),
+    };
+    manifest.insert(
+        rel,
+        ManifestEntry {
+            local_sha256: sha,
+            remote_etag: etag,
+            remote_modified: modified,
+        },
+    );
+    save_manifest(&manifest_file, &manifest)?;
+    Ok(WebDavSyncSummary {
+        uploaded: 1,
+        downloaded: 0,
+        deleted_remote: 0,
+        conflicts: Vec::new(),
+    })
 }
 
 #[tauri::command]
@@ -1221,5 +1339,38 @@ mod tests {
             "dir/note.conflict-42.md"
         );
         assert_eq!(conflict_file_path("readme", 7), "readme.conflict-7");
+    }
+
+    #[test]
+    fn dav_status_error_messages() {
+        assert!(dav_status_error(401, "PUT", "/a.md").contains("401"));
+        assert!(dav_status_error(403, "PUT", "/a.md").contains("403"));
+        assert!(dav_status_error(429, "PROPFIND", "/").contains("429"));
+        assert!(dav_status_error(503, "GET", "/a.md").contains("503"));
+        assert_eq!(dav_status_error(500, "PUT", "/a.md"), "PUT /a.md failed (500)");
+    }
+
+    #[test]
+    fn resolve_relative_sync_path_filters_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let note = root.path().join("notes").join("hello.md");
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "# hi").unwrap();
+        let hidden = root.path().join(".git").join("config.md");
+        fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        fs::write(&hidden, "x").unwrap();
+        let binary = root.path().join("data.bin");
+        fs::write(&binary, b"bin").unwrap();
+        let external = outside.path().join("ext.md");
+        fs::write(&external, "ext").unwrap();
+
+        assert_eq!(
+            resolve_relative_sync_path(root.path(), &note).unwrap(),
+            Some("notes/hello.md".to_string())
+        );
+        assert_eq!(resolve_relative_sync_path(root.path(), &hidden).unwrap(), None);
+        assert_eq!(resolve_relative_sync_path(root.path(), &binary).unwrap(), None);
+        assert_eq!(resolve_relative_sync_path(root.path(), &external).unwrap(), None);
     }
 }
