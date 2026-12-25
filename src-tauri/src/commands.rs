@@ -60,14 +60,39 @@ pub struct ImageAssetOptions {
     pub add_dot_slash: bool,
 }
 
+fn err_string(err: impl std::fmt::Display) -> String {
+    err.to_string()
+}
+
+fn require_dir(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err(format!("not a directory: {}", path.display()));
+    }
+    Ok(())
+}
+
+fn ensure_exists(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("not found: {}", path.display()));
+    }
+    Ok(())
+}
+
+fn ensure_not_exists(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("already exists: {}", path.display()));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
-    fs::read_to_string(&path).map_err(|e| e.to_string())
+    fs::read_to_string(&path).map_err(err_string)
 }
 
 fn ensure_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent).map_err(err_string)?;
     }
     Ok(())
 }
@@ -76,13 +101,13 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     let path = Path::new(&path);
     ensure_parent(path)?;
-    fs::write(path, content).map_err(|e| e.to_string())
+    fs::write(path, content).map_err(err_string)
 }
 
 #[tauri::command]
 pub fn get_file_mtime(path: String) -> Result<u64, String> {
     let path = Path::new(&path);
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let meta = fs::metadata(path).map_err(err_string)?;
     if !meta.is_file() {
         return Err(format!("not a file: {}", path.display()));
     }
@@ -99,36 +124,30 @@ pub fn create_new_window(app: tauri::AppHandle) -> Result<(), String> {
         .min_inner_size(640.0, 420.0);
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
-    builder.build().map(|_| ()).map_err(|e| e.to_string())
+    builder.build().map(|_| ()).map_err(err_string)
 }
 
 #[tauri::command]
 pub fn list_directory_tree(root: String) -> Result<Vec<FileEntry>, String> {
     let root = Path::new(&root);
-    if !root.is_dir() {
-        return Err(format!("not a directory: {}", root.display()));
-    }
+    require_dir(root)?;
     read_tree(root, 1)
 }
 
 #[tauri::command]
 pub fn create_file(path: String) -> Result<FileEntry, String> {
     let path = Path::new(&path);
-    if path.exists() {
-        return Err(format!("already exists: {}", path.display()));
-    }
+    ensure_not_exists(path)?;
     ensure_parent(path)?;
-    fs::write(path, "").map_err(|e| e.to_string())?;
+    fs::write(path, "").map_err(err_string)?;
     Ok(new_entry(path, false, None))
 }
 
 #[tauri::command]
 pub fn create_directory(path: String) -> Result<FileEntry, String> {
     let path = Path::new(&path);
-    if path.exists() {
-        return Err(format!("already exists: {}", path.display()));
-    }
-    fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    ensure_not_exists(path)?;
+    fs::create_dir_all(path).map_err(err_string)?;
     Ok(new_entry(path, true, Some(Vec::new())))
 }
 
@@ -136,13 +155,9 @@ pub fn create_directory(path: String) -> Result<FileEntry, String> {
 pub fn rename_path(old_path: String, new_path: String) -> Result<FileEntry, String> {
     let old_path = Path::new(&old_path);
     let new_path = Path::new(&new_path);
-    if !old_path.exists() {
-        return Err(format!("not found: {}", old_path.display()));
-    }
-    if new_path.exists() {
-        return Err(format!("already exists: {}", new_path.display()));
-    }
-    fs::rename(old_path, new_path).map_err(|e| e.to_string())?;
+    ensure_exists(old_path)?;
+    ensure_not_exists(new_path)?;
+    fs::rename(old_path, new_path).map_err(err_string)?;
     let is_dir = new_path.is_dir();
     let children = if is_dir { Some(Vec::new()) } else { None };
     Ok(new_entry(new_path, is_dir, children))
@@ -151,13 +166,11 @@ pub fn rename_path(old_path: String, new_path: String) -> Result<FileEntry, Stri
 #[tauri::command]
 pub fn delete_path(path: String) -> Result<(), String> {
     let path = Path::new(&path);
-    if !path.exists() {
-        return Err(format!("not found: {}", path.display()));
-    }
+    ensure_exists(path)?;
     if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| e.to_string())
+        fs::remove_dir_all(path).map_err(err_string)
     } else {
-        fs::remove_file(path).map_err(|e| e.to_string())
+        fs::remove_file(path).map_err(err_string)
     }
 }
 
@@ -173,9 +186,7 @@ pub fn search_workspace(
         return Ok(Vec::new());
     }
     let root = Path::new(&root);
-    if !root.is_dir() {
-        return Err(format!("not a directory: {}", root.display()));
-    }
+    require_dir(root)?;
     let pattern = if use_regex {
         query.clone()
     } else {
@@ -189,7 +200,7 @@ pub fn search_workspace(
     let regex = RegexBuilder::new(&final_pattern)
         .case_insensitive(!case_sensitive)
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(err_string)?;
 
     let mut total = 0usize;
     let mut results = Vec::new();
@@ -198,7 +209,7 @@ pub fn search_workspace(
         .max_depth(MAX_TREE_DEPTH)
         .into_iter()
         .filter_entry(|entry| entry.depth() == 0 || !is_ignored(&entry.file_name().to_string_lossy()));
-    'files: for entry in walker {
+    for entry in walker {
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_file() {
             continue;
@@ -214,7 +225,7 @@ pub fn search_workspace(
         }
         let Ok(text) = fs::read_to_string(path) else { continue };
         let mut file_matches = Vec::new();
-        for (index, line) in text.lines().enumerate() {
+        'file_lines: for (index, line) in text.lines().enumerate() {
             for mat in regex.find_iter(line) {
                 file_matches.push(WorkspaceSearchMatch {
                     line: index + 1,
@@ -224,12 +235,7 @@ pub fn search_workspace(
                 });
                 total += 1;
                 if total >= MAX_SEARCH_MATCHES {
-                    results.push(WorkspaceSearchResult {
-                        path: path.to_string_lossy().into_owned(),
-                        name: name.into_owned(),
-                        matches: file_matches,
-                    });
-                    break 'files;
+                    break 'file_lines;
                 }
             }
         }
@@ -239,6 +245,9 @@ pub fn search_workspace(
                 name: name.into_owned(),
                 matches: file_matches,
             });
+        }
+        if total >= MAX_SEARCH_MATCHES {
+            break;
         }
     }
     Ok(results)
@@ -298,28 +307,21 @@ fn resolve_target_dir(
         .and_then(Path::file_stem)
         .and_then(|s| s.to_str())
         .unwrap_or("untitled");
+    let require_doc_dir = || doc_dir.ok_or_else(|| "Please save the document first.".to_string());
     match options.action.as_str() {
         "none" if fallback_temp_on_untitled => Ok(match doc_dir {
             Some(dir) => dir.join("assets"),
             None => std::env::temp_dir().join("typora-images"),
         }),
-        "copy-current" => doc_dir
-            .map(Path::to_path_buf)
-            .ok_or_else(|| "Please save the document first.".into()),
-        "copy-assets" => doc_dir
-            .map(|dir| dir.join("assets"))
-            .ok_or_else(|| "Please save the document first.".into()),
-        "copy-filename-assets" => doc_dir
-            .map(|dir| dir.join(format!("{file_stem}.assets")))
-            .ok_or_else(|| "Please save the document first.".into()),
+        "copy-current" => require_doc_dir().map(Path::to_path_buf),
+        "copy-assets" => require_doc_dir().map(|dir| dir.join("assets")),
+        "copy-filename-assets" => require_doc_dir().map(|dir| dir.join(format!("{file_stem}.assets"))),
         "copy-custom" => {
             let custom = PathBuf::from(options.custom_folder.replace("${filename}", file_stem));
             if custom.is_absolute() {
                 Ok(custom)
             } else {
-                doc_dir
-                    .map(|dir| dir.join(custom))
-                    .ok_or_else(|| "Please save the document first.".into())
+                require_doc_dir().map(|dir| dir.join(custom))
             }
         }
         other => Err(format!("unknown image action: {other}")),
@@ -380,16 +382,24 @@ fn format_image_ref(target: &Path, options: &ImageAssetOptions) -> String {
     text.replace(' ', "%20")
 }
 
+fn prepare_image_target(
+    options: &ImageAssetOptions,
+    name_or_source: &str,
+    fallback_temp_on_untitled: bool,
+) -> Result<PathBuf, String> {
+    let dir = resolve_target_dir(options, fallback_temp_on_untitled)?;
+    fs::create_dir_all(&dir).map_err(err_string)?;
+    Ok(unique_file_path(&dir, name_or_source))
+}
+
 #[tauri::command]
 pub fn save_image_asset(
     options: ImageAssetOptions,
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    let dir = resolve_target_dir(&options, true)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let target = unique_file_path(&dir, &file_name);
-    fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    let target = prepare_image_target(&options, &file_name, true)?;
+    fs::write(&target, bytes).map_err(err_string)?;
     Ok(format_image_ref(&target, &options))
 }
 
@@ -398,10 +408,8 @@ pub fn copy_image_asset(options: ImageAssetOptions, source_path: String) -> Resu
     if options.action == "none" {
         return Ok(format_image_ref(Path::new(&source_path), &options));
     }
-    let dir = resolve_target_dir(&options, false)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let target = unique_file_path(&dir, &source_path);
-    fs::copy(&source_path, &target).map_err(|e| e.to_string())?;
+    let target = prepare_image_target(&options, &source_path, false)?;
+    fs::copy(&source_path, &target).map_err(err_string)?;
     Ok(format_image_ref(&target, &options))
 }
 
@@ -487,7 +495,7 @@ fn new_entry(path: &Path, is_dir: bool, children: Option<Vec<FileEntry>>) -> Fil
 
 fn read_tree(dir: &Path, depth: usize) -> Result<Vec<FileEntry>, String> {
     let mut entries = Vec::new();
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+    for entry in fs::read_dir(dir).map_err(err_string)? {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_ignored(&name) {

@@ -1,14 +1,6 @@
 import { create } from 'zustand';
 import { getMessages, WELCOME_MARKDOWN } from '../i18n';
-import {
-  DEFAULT_WEBDAV_REMOTE_PATH,
-  IMAGE_ACTIONS,
-  isWebdavReady,
-  JIANGUOYUN_WEBDAV_URL,
-  THEMES,
-  UPDATE_CHECK_INTERVAL_OPTIONS,
-  WEBDAV_PROVIDERS,
-} from '../types';
+import { isWebdavReady } from '../types';
 import type {
   AppPreferences,
   DocumentStats,
@@ -30,309 +22,34 @@ import * as fsBridge from '../services/fsBridge';
 import { extractOutlineFromMarkdown } from '../markdown/outline';
 import { computeDocumentStats } from '../markdown/stats';
 import { openConfirmDialog, openPromptDialog } from '../components/AppDialog';
-
-const PREFS_KEY = 'typora_prefs_v2';
-const WEBDAV_INTERVAL_OPTIONS = new Set([0, 5, 15, 30, 60]);
-const UPDATE_INTERVAL_OPTIONS: ReadonlySet<number> = new Set(UPDATE_CHECK_INTERVAL_OPTIONS);
-const DAILY_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const MAX_SCROLL_POSITIONS = 100;
+import {
+  clampSidebarWidth,
+  loadPrefs,
+  persistPrefs,
+  recordScrollPosition,
+  type StoredPrefs,
+} from './prefs';
+import {
+  activateTabState,
+  applyWorkspaceDelete,
+  applyWorkspaceRename,
+  createDocumentContent,
+  fileNameOf,
+  joinUnder,
+  openDocumentState,
+  syncActiveTab,
+  type TabContent,
+} from './tabState';
 
 let pendingEditorFlush: (() => void) | null = null;
 
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-interface StoredPrefs {
-  theme: ThemeName;
-  sidebarWidth: number;
-  fileViewMode: FileViewMode;
-  fileSortBy: FileSortBy;
-  fileSortOrder: SortOrder;
-  recentFiles: string[];
-  recentFolders: string[];
-  locale: Locale;
-  focusMode: boolean;
-  typewriterMode: boolean;
-  preferences: AppPreferences;
-  lastFolderPath: string | null;
-  lastFilePath: string | null;
-  scrollPositions: Record<string, number>;
-  webdav: WebDavConfig;
-  ignoredUpdateVersion: string;
-}
-
-const DEFAULT_PREFS: StoredPrefs = {
-  theme: 'github',
-  sidebarWidth: 260,
-  fileViewMode: 'list',
-  fileSortBy: 'modified',
-  fileSortOrder: 'desc',
-  recentFiles: [],
-  recentFolders: [],
-  locale: 'zh-CN',
-  focusMode: false,
-  typewriterMode: false,
-  preferences: {
-    fontSize: 0,
-    editorMaxWidth: 860,
-    autoSave: false,
-    autoReload: true,
-    checkUpdatesOnStartup: true,
-    updateCheckIntervalHours: 4,
-    followSystemTheme: false,
-    lightTheme: 'github',
-    darkTheme: 'night',
-    imageInsertAction: 'copy-assets',
-    imageCustomFolder: './${filename}.assets',
-    imageUseRelativePath: true,
-    imageAddDotSlash: true,
-  },
-  lastFolderPath: null,
-  lastFilePath: null,
-  scrollPositions: {},
-  webdav: {
-    provider: 'jianguoyun',
-    url: JIANGUOYUN_WEBDAV_URL,
-    username: '',
-    password: '',
-    remotePath: DEFAULT_WEBDAV_REMOTE_PATH,
-    autoSyncOnSave: false,
-    syncIntervalMinutes: 0,
-    syncDailyTime: '',
-  },
-  ignoredUpdateVersion: '',
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseTheme(value: unknown, fallback: ThemeName): ThemeName {
-  return THEMES.find((theme) => theme === value) ?? fallback;
-}
-
-const finiteNum = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) ? v : null;
-
-const strOr = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback);
-
-function readScrollPositions(
-  raw: unknown,
-  legacyFilePath: string | null,
-  legacyScrollTop: unknown,
-): Record<string, number> {
-  const result: Record<string, number> = {};
-  if (isRecord(raw)) {
-    for (const [key, value] of Object.entries(raw).slice(-MAX_SCROLL_POSITIONS)) {
-      const n = finiteNum(value);
-      if (key !== '' && n !== null && n > 0) result[key] = Math.round(n);
-    }
-    return result;
-  }
-  const legacyTop = finiteNum(legacyScrollTop);
-  if (legacyFilePath !== null && legacyTop !== null && legacyTop > 0) {
-    result[legacyFilePath] = Math.round(legacyTop);
-  }
-  return result;
-}
-
-function readWebdavPrefs(w: Record<string, unknown>): WebDavConfig {
-  const rawUrl = strOr(w.url, '');
-  const trimmedUrl = rawUrl.trim();
-  const provider =
-    WEBDAV_PROVIDERS.find((item) => item === w.provider) ??
-    (trimmedUrl === '' || trimmedUrl.toLowerCase().startsWith('https://dav.jianguoyun.com')
-      ? 'jianguoyun'
-      : 'custom');
-  return {
-    provider,
-    url: provider === 'jianguoyun' && trimmedUrl === '' ? JIANGUOYUN_WEBDAV_URL : rawUrl,
-    username: strOr(w.username, ''),
-    password: strOr(w.password, ''),
-    remotePath:
-      typeof w.remotePath === 'string' && w.remotePath.trim() !== ''
-        ? w.remotePath
-        : DEFAULT_WEBDAV_REMOTE_PATH,
-    autoSyncOnSave: w.autoSyncOnSave === true,
-    syncIntervalMinutes:
-      typeof w.syncIntervalMinutes === 'number' &&
-      WEBDAV_INTERVAL_OPTIONS.has(w.syncIntervalMinutes)
-        ? w.syncIntervalMinutes
-        : 0,
-    syncDailyTime:
-      typeof w.syncDailyTime === 'string' && DAILY_TIME_RE.test(w.syncDailyTime)
-        ? w.syncDailyTime
-        : '',
-  };
-}
-
-function loadPrefs(): StoredPrefs {
-  const raw = localStorage.getItem(PREFS_KEY);
-  if (raw === null) return DEFAULT_PREFS;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return DEFAULT_PREFS;
-  }
-  if (!isRecord(parsed)) return DEFAULT_PREFS;
-  const p = isRecord(parsed.preferences) ? parsed.preferences : {};
-  const w = isRecord(parsed.webdav) ? parsed.webdav : {};
-  const width = finiteNum(parsed.sidebarWidth);
-  const fontSize = finiteNum(p.fontSize);
-  const editorMaxWidth = finiteNum(p.editorMaxWidth);
-  const lastFilePath =
-    typeof parsed.lastFilePath === 'string' && parsed.lastFilePath !== ''
-      ? parsed.lastFilePath
-      : null;
-  const recentFiles = Array.isArray(parsed.recentFiles)
-    ? parsed.recentFiles.filter((path): path is string => typeof path === 'string').slice(0, 15)
-    : [];
-  const recentFolders = Array.isArray(parsed.recentFolders)
-    ? parsed.recentFolders.filter((path): path is string => typeof path === 'string').slice(0, 6)
-    : [];
-  return {
-    theme: parseTheme(parsed.theme, 'github'),
-    sidebarWidth: width !== null ? Math.min(480, Math.max(180, width)) : 260,
-    fileViewMode: parsed.fileViewMode === 'tree' ? 'tree' : 'list',
-    fileSortBy: parsed.fileSortBy === 'name' ? 'name' : 'modified',
-    fileSortOrder: parsed.fileSortOrder === 'asc' ? 'asc' : 'desc',
-    recentFiles,
-    recentFolders,
-    locale: parsed.locale === 'en' ? 'en' : 'zh-CN',
-    focusMode: parsed.focusMode === true,
-    typewriterMode: parsed.typewriterMode === true,
-    preferences: {
-      fontSize:
-        fontSize !== null
-          ? fontSize === 0
-            ? 0
-            : Math.min(24, Math.max(12, Math.round(fontSize)))
-          : 0,
-      editorMaxWidth: editorMaxWidth !== null ? Math.min(1200, Math.max(680, editorMaxWidth)) : 860,
-      autoSave: p.autoSave === true,
-      autoReload: p.autoReload !== false,
-      checkUpdatesOnStartup: p.checkUpdatesOnStartup !== false,
-      updateCheckIntervalHours:
-        typeof p.updateCheckIntervalHours === 'number' &&
-        UPDATE_INTERVAL_OPTIONS.has(p.updateCheckIntervalHours)
-          ? p.updateCheckIntervalHours
-          : 4,
-      followSystemTheme: p.followSystemTheme === true,
-      lightTheme: parseTheme(p.lightTheme, 'github'),
-      darkTheme: parseTheme(p.darkTheme, 'night'),
-      imageInsertAction:
-        IMAGE_ACTIONS.find((action) => action === p.imageInsertAction) ?? 'copy-assets',
-      imageCustomFolder:
-        typeof p.imageCustomFolder === 'string' && p.imageCustomFolder !== ''
-          ? p.imageCustomFolder
-          : './${filename}.assets',
-      imageUseRelativePath: p.imageUseRelativePath !== false,
-      imageAddDotSlash: p.imageAddDotSlash !== false,
-    },
-    lastFolderPath:
-      typeof parsed.lastFolderPath === 'string' && parsed.lastFolderPath !== ''
-        ? parsed.lastFolderPath
-        : null,
-    lastFilePath,
-    scrollPositions: readScrollPositions(
-      parsed.scrollPositions,
-      lastFilePath,
-      parsed.lastScrollTop,
-    ),
-    webdav: readWebdavPrefs(w),
-    ignoredUpdateVersion: strOr(parsed.ignoredUpdateVersion, ''),
-  };
-}
-
-function persistPrefs(state: StoredPrefs): void {
-  localStorage.setItem(
-    PREFS_KEY,
-    JSON.stringify({
-      theme: state.theme,
-      sidebarWidth: state.sidebarWidth,
-      fileViewMode: state.fileViewMode,
-      fileSortBy: state.fileSortBy,
-      fileSortOrder: state.fileSortOrder,
-      recentFiles: state.recentFiles,
-      recentFolders: state.recentFolders,
-      locale: state.locale,
-      focusMode: state.focusMode,
-      typewriterMode: state.typewriterMode,
-      preferences: state.preferences,
-      lastFolderPath: state.lastFolderPath,
-      lastFilePath: state.lastFilePath,
-      scrollPositions: state.scrollPositions,
-      webdav: state.webdav,
-      ignoredUpdateVersion: state.ignoredUpdateVersion,
-    }),
-  );
-}
-
-function fileNameOf(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1);
-}
-
-function joinUnder(dirPath: string, name: string): string {
-  return dirPath === '/' ? `/${name}` : `${dirPath}/${name}`;
-}
-
-type TabContent = Omit<DocumentTab, 'id'>;
-
-function activateTab(state: AppState, { id, ...content }: DocumentTab, tabs = state.tabs) {
-  return {
-    ...content,
-    tabs,
-    activeTabId: id,
-    docVersion: state.docVersion + 1,
-    activeHeadingId: null,
-    lastFilePath: content.filePath,
-    pendingScrollTop:
-      content.filePath === null ? 0 : (state.scrollPositions[content.filePath] ?? 0),
-  };
-}
-
-function openDocument(state: AppState, content: TabContent, inNewTab = false) {
-  const tab = { ...content, id: inNewTab ? `tab-${++tabSeq}` : state.activeTabId };
-  const tabs = inNewTab
-    ? [...state.tabs, tab]
-    : state.tabs.map((current) => (current.id === tab.id ? tab : current));
-  return activateTab(state, tab, tabs);
-}
-
-function syncActiveTab(
-  state: { activeTabId: string; tabs: DocumentTab[] },
-  patch: Partial<TabContent>,
-): Partial<TabContent> & { tabs: DocumentTab[] } {
-  return {
-    ...patch,
-    tabs: state.tabs.map((tab) => (tab.id === state.activeTabId ? { ...tab, ...patch } : tab)),
-  };
-}
-
 let tabSeq = 0;
 let sessionRestored = false;
 
-function documentContent(
-  fileName: string,
-  content = '',
-  filePath: string | null = null,
-  lastKnownMtime: number | null = null,
-): TabContent {
-  return {
-    filePath,
-    fileName,
-    content,
-    savedContent: content,
-    isDirty: false,
-    outline: extractOutlineFromMarkdown(content),
-    stats: computeDocumentStats(content),
-    lastKnownMtime,
-    externalChangePending: false,
-  };
-}
-
 const prefs = loadPrefs();
-const initialContent = documentContent(
+const initialContent = createDocumentContent(
   getMessages(prefs.locale).untitled,
   WELCOME_MARKDOWN[prefs.locale],
 );
@@ -516,8 +233,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const content = await fsBridge.readTextFile(path);
     const lastKnownMtime = await fsBridge.getFileMtime(path);
     const recentFiles = [path, ...get().recentFiles.filter((item) => item !== path)].slice(0, 15);
-    const loaded = documentContent(fileNameOf(path), content, path, lastKnownMtime);
-    set((state) => ({ ...openDocument(state, loaded, opts?.inNewTab), recentFiles }));
+    const loaded = createDocumentContent(fileNameOf(path), content, path, lastKnownMtime);
+    set((state) => ({
+      ...openDocumentState(state, loaded, opts?.inNewTab ? `tab-${++tabSeq}` : undefined),
+      recentFiles,
+    }));
     persistPrefs(get());
     fsBridge.syncMenu(get());
   },
@@ -556,13 +276,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().flushEditorSync();
     if (get().isDirty && !(await openConfirmDialog(getMessages(get().locale).discardChanges)))
       return;
-    set((state) => openDocument(state, documentContent(getMessages(state.locale).untitled)));
+    set((state) =>
+      openDocumentState(state, createDocumentContent(getMessages(state.locale).untitled)),
+    );
     persistPrefs(get());
   },
 
   newTab: () => {
     get().flushEditorSync();
-    set((state) => openDocument(state, documentContent(getMessages(state.locale).untitled), true));
+    set((state) =>
+      openDocumentState(
+        state,
+        createDocumentContent(getMessages(state.locale).untitled),
+        `tab-${++tabSeq}`,
+      ),
+    );
     persistPrefs(get());
   },
 
@@ -570,7 +298,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().flushEditorSync();
     const tab = get().tabs.find((item) => item.id === id);
     if (tab === undefined || tab.id === get().activeTabId) return;
-    set((state) => activateTab(state, tab));
+    set((state) => activateTabState(state, tab));
     persistPrefs(get());
   },
 
@@ -583,7 +311,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (target.isDirty && !(await openConfirmDialog(getMessages(state.locale).discardChanges)))
       return;
     if (state.tabs.length === 1) {
-      set((current) => openDocument(current, documentContent(getMessages(state.locale).untitled)));
+      set((current) =>
+        openDocumentState(current, createDocumentContent(getMessages(state.locale).untitled)),
+      );
       persistPrefs(get());
       return;
     }
@@ -593,7 +323,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const next = tabs[Math.min(index, tabs.length - 1)]!;
-    set((current) => activateTab(current, next, tabs));
+    set((current) => activateTabState(current, next, tabs));
     persistPrefs(get());
   },
 
@@ -690,32 +420,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const slash = oldPath.lastIndexOf('/');
     const newPath = joinUnder(slash <= 0 ? '/' : oldPath.slice(0, slash), newName);
     await fsBridge.renamePath(oldPath, newPath);
-    set((state) => {
-      const tabs = state.tabs.map((tab) => {
-        if (tab.filePath === oldPath) return { ...tab, filePath: newPath, fileName: newName };
-        if (tab.filePath !== null && tab.filePath.startsWith(oldPath + '/')) {
-          return { ...tab, filePath: newPath + tab.filePath.slice(oldPath.length) };
-        }
-        return tab;
-      });
-      const scrollPositions: Record<string, number> = {};
-      for (const [key, value] of Object.entries(state.scrollPositions)) {
-        if (key === oldPath) scrollPositions[newPath] = value;
-        else if (key.startsWith(oldPath + '/')) {
-          scrollPositions[newPath + key.slice(oldPath.length)] = value;
-        } else {
-          scrollPositions[key] = value;
-        }
-      }
-      const active = tabs.find((tab) => tab.id === state.activeTabId)!;
-      return {
-        tabs,
-        scrollPositions,
-        filePath: active.filePath,
-        fileName: active.fileName,
-        ...(active.filePath !== state.filePath ? { lastFilePath: active.filePath } : {}),
-      };
-    });
+    set((state) => applyWorkspaceRename(state, oldPath, newPath, newName));
     persistPrefs(get());
     await get().refreshFolder();
   },
@@ -723,29 +428,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteWorkspacePath: async (path) => {
     await fsBridge.deletePath(path);
     const untitled = getMessages(get().locale).untitled;
-    set((state) => {
-      const tabs = state.tabs.map((tab) => {
-        if (
-          tab.filePath === path ||
-          (tab.filePath !== null && tab.filePath.startsWith(path + '/'))
-        ) {
-          return { ...tab, filePath: null, fileName: untitled };
-        }
-        return tab;
-      });
-      const scrollPositions: Record<string, number> = {};
-      for (const [key, value] of Object.entries(state.scrollPositions)) {
-        if (key !== path && !key.startsWith(path + '/')) scrollPositions[key] = value;
-      }
-      const active = tabs.find((tab) => tab.id === state.activeTabId)!;
-      return {
-        tabs,
-        scrollPositions,
-        filePath: active.filePath,
-        fileName: active.fileName,
-        ...(active.filePath !== state.filePath ? { lastFilePath: active.filePath } : {}),
-      };
-    });
+    set((state) => applyWorkspaceDelete(state, path, untitled));
     persistPrefs(get());
     await get().refreshFolder();
   },
@@ -764,7 +447,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   setSidebarWidth: (width) => {
-    set({ sidebarWidth: Math.min(480, Math.max(180, width)) });
+    set({ sidebarWidth: clampSidebarWidth(width) });
     persistPrefs(get());
   },
   setFileViewMode: (mode) => {
@@ -1004,12 +687,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setFileScrollTop: (path, scrollTop) => {
     if (path === get().filePath && get().pendingScrollTop !== null) return;
-    const rounded = Math.max(0, Math.round(scrollTop));
-    const prev = get().scrollPositions;
-    if (prev[path] === rounded) return;
-    const entries = Object.entries(prev).filter(([key]) => key !== path);
-    entries.push([path, rounded]);
-    const scrollPositions = Object.fromEntries(entries.slice(-MAX_SCROLL_POSITIONS));
+    const scrollPositions = recordScrollPosition(get().scrollPositions, path, scrollTop);
+    if (scrollPositions === null) return;
     set({ scrollPositions });
     persistPrefs(get());
   },
